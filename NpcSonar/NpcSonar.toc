@@ -1,8 +1,8 @@
-## Interface: 120105, 120100, 50504, 38002, 20506, 16001, 11509
+## Interface: 120107, 120105, 120100, 50504, 38002, 20506, 16001, 11509
 ## Title: NPC Sonar
 ## Notes: Scans for NPCs by name, shows an icon over their nameplates, and gives you a one-click sonar badge that targets and marks them.
 ## Author: mmantas
-## Version: 1.5.0
+## Version: 1.5.1
 ## SavedVariables: NpcSonarDB
 ## Category: Quests
 ## IconTexture: Interface\AddOns\NpcSonar\Media\sonar_search
