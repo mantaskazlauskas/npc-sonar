@@ -267,7 +267,16 @@ function Ripple:Stop()
     self.playing = false
     self.driver:Hide()
     for _, c in ipairs(self.circles) do c:SetAlpha(0) end
-    for _, r in ipairs(self.rects) do r:SetAlpha(0) end
+    -- Rect rings let go of the old bar. Update moves one anchor at a time, so
+    -- a ring still holding BOTTOMRIGHT on the last bar would, for a moment,
+    -- hang between two bars. EllesmereUI pools its plates, so that bar may by
+    -- now sit on another nameplate, and the client refuses ("SetPoint would
+    -- result in anchor family connection") without throwing: the pcall
+    -- latch never sees it and it repeats every frame.
+    for _, r in ipairs(self.rects) do
+        r:SetAlpha(0)
+        r:ClearAllPoints()
+    end
     self.kind, self.bar = nil, nil
 end
 

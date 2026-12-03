@@ -100,6 +100,13 @@ works, but:
 - The marker, the ring edges and the marker rings are placed with two
   anchors, never anchor plus size: single-point + size regions in the
   plate's subtree are seen drawing displaced (EllesmereUI's finding).
+- `Stop` (which every change of bar goes through) calls `ClearAllPoints` on
+  every rect ring. Update moves a ring one anchor at a time, so a ring still
+  holding the last bar would span both bars for a moment. EllesmereUI pools
+  its plates, so that bar may sit on another nameplate by then, and the
+  client refuses with "SetPoint would result in anchor family connection".
+  The refusal is reported, not raised, so the pcall below never catches it,
+  and it repeated every frame (seen 407× in 1.6.0).
 - Playing state is a Lua flag, not read back from frames, and the OnUpdate
   runs under `pcall`, stopping the ripple on its first error (reported once).
 
