@@ -10,6 +10,11 @@
 -- sound further down. Rows can be added up to MAX_ROWS; everything below
 -- them sits in one frame that moves down as rows are added, and the window's
 -- height follows.
+--
+-- The window has tabs: its own Scan tab (everything above), then any tab a
+-- module registered with ns.RegisterTab (e.g. Effects.lua), each on its own
+-- page. The Start/Stop buttons sit under every tab. With no registered tabs
+-- the tab bar is left out.
 --------------------------------------------------------------------------------
 
 local ADDON, ns = ...
@@ -22,7 +27,11 @@ local MAX_ROWS = ns.MAX_NPCS
 local SPEAKER = "Interface\\AddOns\\NpcSonar\\Media\\speaker"  -- from assets/make_speaker.py
 
 local frame, rowsArea, addBtn, startBtn, stopBtn, statusText, stateText, stateDot
-local partialToggle, friendlyToggle, pinToggle, deathToggle, radarToggle, waypointToggle, badgeToggle, keyBtn, questLabel, soundLabel, pingLabel, heightLabel, listLabel
+local partialToggle, friendlyToggle, pinToggle, deathToggle, tapToggle, radarToggle, waypointToggle, badgeToggle, keyBtn, questLabel, soundLabel, listLabel
+local tabs = {}         -- { title, page, button, height, build, refresh }; tabs[1] is Scan
+local activeTab = 1
+local contentTop        -- y of the first content line, below the header and tab bar
+local rowsHeight = 0
 local tiles = {}
 local rows = {}         -- row widgets, reused; rows[i] shows ns.db.npcs[i]
 
@@ -35,14 +44,7 @@ local QUEST_MODE_LABELS = {
 }
 local topHeight, lowerHeight
 
-local function Tooltip(widget, text)
-    widget:HookScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText(text)
-        GameTooltip:Show()
-    end)
-    widget:HookScript("OnLeave", GameTooltip_Hide)
-end
+local Tooltip = S.Tooltip
 
 -- The window always shows at least one row to type into.
 local function Npcs()
@@ -301,6 +303,17 @@ local function BuildRow(i)
     return w
 end
 
+-- Sizes the window to the tab shown, plus the Start/Stop row under it.
+local function UpdateHeight()
+    local body
+    if activeTab == 1 then
+        body = topHeight + rowsHeight + lowerHeight
+    else
+        body = -contentTop + tabs[activeTab].height + 14
+    end
+    frame:SetHeight(body + 30 + PAD)
+end
+
 -- Shows one row per NPC and sizes the window to fit.
 local function LayoutRows()
     local n = math.min(#Npcs(), MAX_ROWS)
@@ -308,9 +321,22 @@ local function LayoutRows()
         local w = rows[i] or (i <= n and BuildRow(i))
         if w then w:SetShown(i <= n) end
     end
-    local rowsHeight = n * ROW_H + (n - 1) * ROW_GAP
+    rowsHeight = n * ROW_H + (n - 1) * ROW_GAP
     rowsArea:SetHeight(rowsHeight)
-    frame:SetHeight(topHeight + rowsHeight + lowerHeight + 30 + PAD)
+    UpdateHeight()
+end
+
+local function SelectTab(i)
+    activeTab = i
+    for j, t in ipairs(tabs) do
+        t.page:SetShown(j == i)
+        if t.button then
+            t.button.kind = (j == i) and "primary" or "secondary"
+            t.button:Paint()
+        end
+    end
+    if picker then picker:Hide() end
+    UpdateHeight()
 end
 
 --------------------------------------------------------------------------------
@@ -389,11 +415,37 @@ local function Build()
     line:SetHeight(1)
     line:SetColorTexture(unpack(C.border))
 
+    -- Tabs ---------------------------------------------------------------------
+    -- Each tab's page covers the window; only the active one is shown.
+    local scanPage = CreateFrame("Frame", nil, frame)
+    scanPage:SetAllPoints()
+    tabs[1] = { title = "Scan", page = scanPage }
+    for _, def in ipairs(ns.windowTabs) do
+        tabs[#tabs + 1] = { title = def.title, build = def.build, refresh = def.refresh }
+    end
+    contentTop = #tabs > 1 and -76 or -46
+    if #tabs > 1 then
+        local tabW = (WIDTH - PAD * 2 - 4 * (#tabs - 1)) / #tabs
+        for i, t in ipairs(tabs) do
+            t.button = S.Button(frame, t.title, tabW, 26)
+            t.button:SetPoint("TOPLEFT", PAD + (i - 1) * (tabW + 4), -40)
+            t.button:SetScript("OnClick", function() SelectTab(i) end)
+        end
+    end
+    for i = 2, #tabs do
+        local t = tabs[i]
+        t.page = CreateFrame("Frame", nil, frame)
+        t.page:SetPoint("TOPLEFT", PAD, contentTop)
+        t.page:SetWidth(WIDTH - PAD * 2)
+        t.height = t.build(t.page, WIDTH - PAD * 2)
+        t.page:SetHeight(t.height)
+    end
+
     -- Rows are stacked from the top with a running offset: Row(height, gapAfter)
     -- returns the row's top and moves the cursor below it. The part above the
-    -- NPC rows is laid out on the window, the part below on `lower`, which
+    -- NPC rows is laid out on the Scan page, the part below on `lower`, which
     -- hangs under the rows and moves with them.
-    local y = -46
+    local y = contentTop
     local function Row(height, gapAfter)
         local top = y
         y = y - height - (gapAfter or 0)
@@ -401,20 +453,20 @@ local function Build()
     end
 
     -- Saved lists: < name > stepper that loads, plus Save and Del ---------------
-    local listCap = S.Caption(frame, "Saved lists")
+    local listCap = S.Caption(scanPage, "Saved lists")
     listCap:SetPoint("TOPLEFT", PAD, Row(14))
 
     local listY = Row(26, 14)
-    local listPrev = S.Button(frame, "<", 28, 26)
+    local listPrev = S.Button(scanPage, "<", 28, 26)
     listPrev:SetPoint("TOPLEFT", PAD, listY)
-    local listDel = S.Button(frame, "Del", 40, 26)
+    local listDel = S.Button(scanPage, "Del", 40, 26)
     listDel:SetPoint("TOPRIGHT", -PAD, listY)
-    local listSave = S.Button(frame, "Save", 48, 26)
+    local listSave = S.Button(scanPage, "Save", 48, 26)
     listSave:SetPoint("RIGHT", listDel, "LEFT", -4, 0)
-    local listNext = S.Button(frame, ">", 28, 26)
+    local listNext = S.Button(scanPage, ">", 28, 26)
     listNext:SetPoint("RIGHT", listSave, "LEFT", -6, 0)
 
-    local listBox = CreateFrame("Frame", nil, frame, "BackdropTemplate")
+    local listBox = CreateFrame("Frame", nil, scanPage, "BackdropTemplate")
     listBox:SetPoint("TOPLEFT", listPrev, "TOPRIGHT", 4, 0)
     listBox:SetPoint("BOTTOMRIGHT", listNext, "BOTTOMLEFT", -4, 0)
     S.Backdrop(listBox, C.panel)
@@ -439,16 +491,16 @@ local function Build()
     Tooltip(listDel, "Delete the list shown")
 
     -- NPC rows -----------------------------------------------------------------
-    local npcCap = S.Caption(frame, "NPCs")
+    local npcCap = S.Caption(scanPage, "NPCs")
     npcCap:SetPoint("TOPLEFT", PAD, Row(14))
 
-    rowsArea = CreateFrame("Frame", nil, frame)
+    rowsArea = CreateFrame("Frame", nil, scanPage)
     rowsArea:SetPoint("TOPLEFT", PAD, y)
     rowsArea:SetPoint("TOPRIGHT", -PAD, y)
     topHeight = -y
 
     -- Everything below the rows -------------------------------------------------
-    local lower = CreateFrame("Frame", nil, frame)
+    local lower = CreateFrame("Frame", nil, scanPage)
     lower:SetPoint("TOPLEFT", rowsArea, "BOTTOMLEFT", 0, -ROW_GAP)
     lower:SetPoint("TOPRIGHT", rowsArea, "BOTTOMRIGHT", 0, -ROW_GAP)
     y = 0
@@ -567,6 +619,16 @@ local function Build()
     deathToggle:SetPoint("TOPLEFT", 0, Row(18, 6))
     Tooltip(deathToggle, "When a found NPC dies, drop its name from this scan.\n"
         .. "The scan stops once every name is done.")
+
+    tapToggle = S.Toggle(lower, "Skip NPCs tagged by other players", function(on)
+        ns.db.skipTapped = on
+        ns.Rescan()
+    end)
+    tapToggle:SetPoint("TOPLEFT", 0, Row(18, 6))
+    Tooltip(tapToggle, "An NPC someone outside your group has tagged gives you no credit.\n"
+        .. "It gets no alert, its nameplate marker is greyed out, and the badge\n"
+        .. "targets an untagged one instead, or nothing. In combat the badge\n"
+        .. "goes back to targeting by name and may pick a tagged one.")
 
     radarToggle = S.Toggle(lower, "Track rares on the minimap with an arrow", function(on)
         ns.db.radar = on
@@ -717,52 +779,6 @@ local function Build()
     prevBtn:SetScript("OnClick", function() Step(-1) end)
     nextBtn:SetScript("OnClick", function() Step(1) end)
 
-    -- Nameplate marker look: two < value > steppers side by side, each over a
-    -- list of allowed values (Core.lua). They stop at the ends rather than
-    -- wrapping, so a click past the largest value doesn't jump to the
-    -- smallest. Matched plates pick a change up on the next scan tick.
-    local stepW = (WIDTH - PAD * 2 - 8) / 2
-    local capY = Row(14)
-    local stepY = Row(26, 12)
-
-    -- Returns the label, which ns.Refresh fills in.
-    local function Stepper(left, caption, values, key, tooltip)
-        local cap = S.Caption(lower, caption)
-        cap:SetPoint("TOPLEFT", left, capY)
-
-        local less = S.Button(lower, "<", 28, 26)
-        less:SetPoint("TOPLEFT", left, stepY)
-        local more = S.Button(lower, ">", 28, 26)
-        more:SetPoint("TOPLEFT", left + stepW - 28, stepY)
-
-        local box = CreateFrame("Frame", nil, lower, "BackdropTemplate")
-        box:SetPoint("TOPLEFT", less, "TOPRIGHT", 4, 0)
-        box:SetPoint("BOTTOMRIGHT", more, "BOTTOMLEFT", -4, 0)
-        S.Backdrop(box, C.panel)
-        box:EnableMouse(true)  -- for the tooltip
-        local label = S.Font(box, 12, C.text)
-        label:SetPoint("CENTER")
-        Tooltip(box, tooltip)
-
-        local function StepBy(delta)
-            local at = 1
-            for i, v in ipairs(values) do
-                if v == ns.db[key] then at = i end
-            end
-            ns.db[key] = values[math.max(1, math.min(#values, at + delta))]
-            ns.Refresh()
-        end
-        less:SetScript("OnClick", function() StepBy(-1) end)
-        more:SetScript("OnClick", function() StepBy(1) end)
-        return label
-    end
-
-    pingLabel = Stepper(0, "Ripple size", ns.PING_SIZES, "pingSize",
-        "Size of the sonar rings behind the nameplate marker")
-    heightLabel = Stepper(stepW + 8, "Marker height", ns.MARKER_OFFSETS, "markerOffset",
-        "Moves the marker up or down from the nameplate,\n"
-        .. "e.g. to clear buffs and debuffs shown above it.")
-
     -- Status -------------------------------------------------------------------
     -- Three lines at 11pt: the "Found" line plus a hint that wraps once.
     local statusY = Row(60, 12)
@@ -812,6 +828,7 @@ local function Build()
     stopBtn:SetScript("OnClick", function() ns.Stop(true) end)
 
     LayoutRows()
+    SelectTab(1)
 end
 
 --------------------------------------------------------------------------------
@@ -847,6 +864,7 @@ function ns.Refresh()
     friendlyToggle:SetChecked(ns.db.friendlyPlates)
     pinToggle:SetChecked(ns.db.pinTarget)
     deathToggle:SetChecked(ns.db.doneOnDeath)
+    tapToggle:SetChecked(ns.db.skipTapped)
     radarToggle:SetChecked(ns.db.radar)
     waypointToggle:SetChecked(ns.db.waypoint)
     badgeToggle:SetChecked(ns.db.badge)
@@ -864,8 +882,9 @@ function ns.Refresh()
     UpdateListLabel()
     soundLabel:SetText(SoundLabel(ns.db.sound))
     soundLabel:SetTextColor(unpack(ns.db.sound == "NONE" and C.muted or C.text))
-    pingLabel:SetText(("%d%%"):format(math.floor(ns.db.pingSize * 100 + 0.5)))
-    heightLabel:SetText(("%+d px"):format(ns.db.markerOffset))
+    for i = 2, #tabs do
+        if tabs[i].refresh then tabs[i].refresh() end
+    end
     startBtn:SetLabel(on and "Restart scan" or "Start scan")
     stopBtn:SetEnabled(on)
     statusText:SetText(lastStatus)

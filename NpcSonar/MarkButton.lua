@@ -24,6 +24,15 @@
 -- When names carry their own {tag} markers, that block is repeated per name
 -- instead; see BuildMacro.
 --
+-- Skipping tagged NPCs: no macro conditional can tell whether a unit is
+-- tagged, and /targetexact may pick a tagged one. So while out of combat, a
+-- name with a nameplate on screen is targeted by its plate unit instead
+-- (/target [@nameplate7,exists,nodead]), chosen by the scan from the untagged
+-- matches (ns.platePicks), and left out when every plate showing it is tagged.
+-- Plate units get reassigned as plates come and go, which the macro can't
+-- follow in combat, so it goes back to targeting by name just before combat
+-- starts (PLAYER_REGEN_DISABLED) and takes the plates again once it ends.
+--
 -- Secure frames can't be shown, hidden, moved or have attributes changed in
 -- combat, so those changes wait for combat to end. Colours, textures and the
 -- sweep are cosmetic and update at any time. The badge is parented to UIParent
@@ -99,7 +108,11 @@ end
 btn:HookScript("OnClick", function(_, button, down)
     if button == "RightButton" then
         ns.ToggleWindow()
-    elseif down or ns.scanning or HoldsMacro() then
+    elseif down then
+        return
+    elseif ns.scanning and btn:GetAttribute("macrotext") == "" then
+        ns.Print("Only NPCs tagged by other players are nearby, so nothing was targeted.")
+    elseif ns.scanning or HoldsMacro() then
         return
     elseif not ns.Start() then
         -- No name yet: open the window so there is somewhere to type one.
@@ -167,6 +180,18 @@ end)
 
 local placed = false
 local pending = false
+local combatSoon = false  -- between PLAYER_REGEN_DISABLED and the lockdown it announces
+
+-- The line that targets `name`: its untagged plate when the scan picked one,
+-- nil to skip it when only tagged plates show it, else by name.
+local function TargetLine(cmd, name)
+    if ns.db.skipTapped and not combatSoon then
+        local pick = ns.platePicks[name:lower()]
+        if pick then return ("/target [@%s,exists,nodead]"):format(pick) end
+        if pick == false then return nil end
+    end
+    return cmd .. name
+end
 
 -- With one marker for every name, target whichever is around and mark it.
 -- When names carry their own {tag} markers, each name is targeted and marked
@@ -187,12 +212,15 @@ local function BuildMacro()
     elseif ns.HasNameIcons() then
         lines = {}
         for i = #names, 1, -1 do
-            lines[#lines + 1] = "/cleartarget"
-            lines[#lines + 1] = cmd .. names[i]
-            lines[#lines + 1] = "/tm [exists,nodead] " .. ns.IconFor(names[i])
+            local line = TargetLine(cmd, names[i])
+            if line then
+                lines[#lines + 1] = "/cleartarget"
+                lines[#lines + 1] = line
+                lines[#lines + 1] = "/tm [exists,nodead] " .. ns.IconFor(names[i])
+            end
         end
         for i = #names, 1, -1 do
-            lines[#lines + 1] = cmd .. names[i]
+            lines[#lines + 1] = TargetLine(cmd, names[i])
         end
     else
         -- The last /target line that matches wins, so names found for quests
@@ -201,13 +229,17 @@ local function BuildMacro()
         lines = { "/cleartarget" }
         local rows = #ns.WantedNames()
         for i = rows + 1, #names do
-            lines[#lines + 1] = cmd .. names[i]
+            lines[#lines + 1] = TargetLine(cmd, names[i])
         end
         for i = 1, rows do
-            lines[#lines + 1] = cmd .. names[i]
+            lines[#lines + 1] = TargetLine(cmd, names[i])
         end
+        -- Every name skipped: only tagged NPCs are around. Do nothing rather
+        -- than clear your target or mark whatever you have targeted.
+        if #lines == 1 then return "" end
         lines[#lines + 1] = "/tm [exists,nodead] " .. ns.db.icon
     end
+    if #lines == 0 then return "" end
     -- Pings are retail-only. Leave the line out where the system doesn't
     -- exist, or every click would print an unknown-command error.
     -- The ping type follows the target: an attack ping is refused on a
@@ -372,9 +404,13 @@ events:SetScript("OnEvent", function(_, event)
         ns.UpdateMarkButton()
         ns.UpdateIndicator()
     elseif event == "PLAYER_REGEN_DISABLED" then
-        -- Last chance before lockdown to finish a drag on the secure frame.
+        -- Last chance before lockdown to finish a drag on the secure frame,
+        -- and to swap plate units in the macro for names (see the header).
         EndDrag()
-    elseif pending then
-        ns.UpdateMarkButton()
+        combatSoon = true
+        if ns.scanning and ns.db.skipTapped then ns.UpdateMarkButton() end
+    else
+        combatSoon = false
+        if pending or ns.db.skipTapped then ns.UpdateMarkButton() end
     end
 end)

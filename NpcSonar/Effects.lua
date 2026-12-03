@@ -1,0 +1,474 @@
+--------------------------------------------------------------------------------
+-- NPC Sonar -- nameplate effects
+--
+-- The sonar ripple around matched nameplates, and the window's Effects tab
+-- that configures it (with a live preview), along with the marker's size and
+-- height, which Core owns.
+--
+-- Core asks for one ripple per nameplate overlay through ns.NewRipple and
+-- calls :PlayOnPlate / :Stop on it; it knows nothing else about the effect.
+-- Removing this file from the .toc leaves plates with their marker and no
+-- ripple, and the window without the Effects tab. The marker size and height
+-- (Core's settings) then keep their saved values but have no control left.
+-- Design and settings: docs/nameplate-effects.md.
+--------------------------------------------------------------------------------
+
+local _, ns = ...
+local S = ns.Style
+local C = S.C
+
+--------------------------------------------------------------------------------
+-- Settings, each with the values the tab steps through. Core fills and
+-- checks them at load (ns.RegisterSetting).
+
+local MODES       = { "bar", "marker", "off" }
+local SIZES       = { 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5 }
+local SPEEDS      = { 0.5, 0.75, 1, 1.25, 1.5, 2 }
+local RING_COUNTS = { 1, 2, 3, 4 }
+local THICKNESSES = { 1, 2, 3, 4 }
+local BRIGHTNESS  = { 0.3, 0.5, 0.7, 0.9, 1 }
+
+local DEFAULTS = {
+    rippleMode        = "bar",  -- around the health bar, around the marker, or none
+    pingSize          = 1,      -- how far rings spread; the key predates this module, kept so saved sizes carry over
+    rippleSpeed       = 1,      -- multiplies the ping rate
+    rippleRings       = 2,      -- rings in flight at once, evenly staggered
+    rippleThickness   = 2,      -- px, health-bar rings only (the marker ring is a texture)
+    rippleAlpha       = 0.9,    -- a ring's opacity as it starts
+    rippleMarkerColor = true,   -- names with their own {tag} ripple in that marker's colour
+}
+local ALLOWED = {
+    rippleMode = MODES, pingSize = SIZES, rippleSpeed = SPEEDS, rippleRings = RING_COUNTS,
+    rippleThickness = THICKNESSES, rippleAlpha = BRIGHTNESS, rippleMarkerColor = { true, false },
+}
+for key, default in pairs(DEFAULTS) do
+    ns.RegisterSetting(key, default, ALLOWED[key])
+end
+
+--------------------------------------------------------------------------------
+-- The ripple. Rings expand and fade on a loop: each lives DURATION of every
+-- PERIOD, and ring i starts (i-1)/n of a period after the first, so the
+-- pings are evenly spaced and may overlap. Both values are divided by the
+-- speed setting.
+--
+-- Everything is driven from one OnUpdate per ripple rather than Animation
+-- groups, for two reasons:
+--  * Health-bar rings are rectangles that must grow by the same number of
+--    pixels on every edge. A Scale animation scales by a factor, which on a
+--    wide, flat bar moves the left and right edges much farther than the
+--    top and bottom, and thickens the lines as they grow.
+--  * Ring count and speed are settings. With animation groups each change
+--    meant rebuilding them and restaggering their start timers; here the
+--    next frame simply uses the new values.
+-- The driver is a child of the overlay, so it stops while the plate (or the
+-- preview) is hidden.
+
+local DURATION     = 1.2                 -- one ring's expand-and-fade at 100% speed
+local PERIOD       = 1.6                 -- time between pings of one ring at 100% speed
+local BAR_SPREAD   = 10                  -- px a health-bar ring travels at 100% size
+local CIRCLE_SCALE = { 0.6, 2.4 }        -- marker ring, relative to marker size * ripple size
+local RING_TEXTURE = "Interface\\AddOns\\NpcSonar\\Media\\ping_ring"  -- assets/make_ring.py
+
+assert(PERIOD >= DURATION, "PERIOD must cover DURATION")
+
+-- The health bar shown on a nameplate, whoever draws it.
+--
+-- Blizzard's is plate.UnitFrame.healthBar (its alias for
+-- UnitFrame.HealthBarsContainer.healthBar on Retail and every Classic client).
+-- Nameplate addons hide that frame and attach their own as a child of the
+-- plate, under their own key, so after Blizzard's each child of the plate is
+-- tried under the keys addons use:
+--   EllesmereUINameplates  child.health (EUI_Nameplates_PlatePool.lua)
+--   Plater                 child.healthBar (plate.unitFrame)
+--   ElvUI (oUF)            child.Health
+--   KuiNameplates          child.HealthBar (plate.kui)
+-- A bar only counts when it is a StatusBar that is shown and not faded out:
+-- addons and name-only modes often hide Blizzard's bar with alpha 0 instead
+-- of Hide(), and a ripple around that would ring nothing.
+-- Nil when no bar is found (name-only friendly plates, an addon using other
+-- keys); the ripple then rings the marker. pcall guards forbidden plates and
+-- script nameplates.
+local BAR_KEYS = { "healthBar", "health", "Health", "HealthBar" }
+
+local issecretvalue = issecretvalue
+
+local function Secret(v) return issecretvalue ~= nil and issecretvalue(v) end
+
+-- Fails open: inside Midnight instances GetObjectType, IsVisible and GetAlpha
+-- on nameplate frames may answer with secrets, and testing one throws, which
+-- would drop the bar in exactly the content that matters. An answer we can't
+-- read lets the bar through; only a readable "no" rejects it.
+--
+-- "Faded out" is read from GetAlpha on the bar and each parent up to (not
+-- including) the plate, never from GetEffectiveAlpha. EllesmereUI drives its
+-- plate's alpha with SetAlphaFromBoolean during casts, which makes the
+-- effective alpha of everything on the plate secret -- Blizzard's bar too,
+-- which Ellesmere has faded to 0 on its UnitFrame. Failing open on that would
+-- pick the invisible Blizzard bar mid-cast and switch back after, restarting
+-- the ripple on every cast. The plate's own alpha never enters the decision,
+-- and the UnitFrame's readable 0 still rejects Blizzard's bar.
+local MAX_DEPTH = 6
+
+local function FadedOut(f, plate)
+    for _ = 1, MAX_DEPTH do
+        if f == nil or f == plate then return false end
+        local a = f:GetAlpha()
+        if not Secret(a) and a ~= nil and a <= 0 then return true end
+        local parent = f:GetParent()
+        if Secret(parent) then return false end
+        f = parent
+    end
+    return false
+end
+
+local function IsShownBar(f, plate)
+    if type(f) ~= "table" or not f.GetObjectType then return false end
+    local kind = f:GetObjectType()
+    if not Secret(kind) and kind ~= "StatusBar" then return false end
+    local vis = f:IsVisible()
+    if not Secret(vis) and not vis then return false end
+    return not FadedOut(f, plate)
+end
+
+-- Each candidate is checked in its own pcall, so one frame that errors
+-- (forbidden, or an odd secret) doesn't hide the ones after it.
+local function ShownBar(f, plate)
+    local ok, yes = pcall(IsShownBar, f, plate)
+    return ok and yes and f or nil
+end
+
+local function HealthBarOf(plate)
+    local ok, blizz = pcall(function() return plate.UnitFrame and plate.UnitFrame.healthBar end)
+    local bar = ok and ShownBar(blizz, plate)
+    if bar then return bar end
+    local okKids, kids = pcall(function() return { plate:GetChildren() } end)
+    if not okKids then return nil end
+    for _, child in ipairs(kids) do
+        for _, key in ipairs(BAR_KEYS) do
+            local okKey, f = pcall(function() return child[key] end)
+            bar = okKey and ShownBar(f, plate)
+            if bar then return bar end
+        end
+    end
+    return nil
+end
+
+-- Lays a rectangle ring's four edges out at `th` px. Top and bottom span the
+-- full width; left and right fit between them, so the corners aren't drawn
+-- twice (ADD blending would make them brighter).
+-- Every edge is defined by two anchors, never anchor plus size: inside the
+-- nameplate's restricted subtree, regions sized with SetSize/SetHeight are
+-- seen drawing displaced from their anchor, while rects fully defined by
+-- anchors draw exactly (found by EllesmereUINameplates).
+local function LayoutEdges(ring, th)
+    local top, bottom, left, right = unpack(ring.edges)
+    for _, e in ipairs(ring.edges) do e:ClearAllPoints() end
+    top:SetPoint("TOPLEFT", ring, "TOPLEFT");              top:SetPoint("BOTTOMRIGHT", ring, "TOPRIGHT", 0, -th)
+    bottom:SetPoint("TOPLEFT", ring, "BOTTOMLEFT", 0, th); bottom:SetPoint("BOTTOMRIGHT", ring, "BOTTOMRIGHT")
+    left:SetPoint("TOPLEFT", ring, "TOPLEFT", 0, -th);     left:SetPoint("BOTTOMRIGHT", ring, "BOTTOMLEFT", th, th)
+    right:SetPoint("TOPLEFT", ring, "TOPRIGHT", -th, -th); right:SetPoint("BOTTOMRIGHT", ring, "BOTTOMRIGHT", 0, th)
+    ring.th = th
+end
+
+local Ripple = {}
+Ripple.__index = Ripple
+
+-- `owner` is the marker frame: marker rings are drawn behind its icon, and
+-- everything hides with it.
+function ns.NewRipple(owner)
+    local r = setmetatable({ owner = owner, circles = {}, rects = {}, t = 0 }, Ripple)
+    r.driver = CreateFrame("Frame", nil, owner)
+    r.driver:Hide()
+    -- A frame that starts refusing us mid-ripple (a plate torn down or
+    -- restricted under us) must not throw once per frame: the first error
+    -- stops this ripple, and the next Play starts it fresh.
+    -- The error is still reported, once per ripple, so a real bug in Update
+    -- doesn't fail silently.
+    r.driver:SetScript("OnUpdate", function(_, elapsed)
+        local ok, err = pcall(r.Update, r, elapsed)
+        if not ok then
+            r:Stop()
+            if not r.reported then
+                r.reported = true
+                geterrorhandler()(err)
+            end
+        end
+    end)
+    return r
+end
+
+function Ripple:NewCircle()
+    local t = self.owner:CreateTexture(nil, "BACKGROUND")
+    t:SetTexture(RING_TEXTURE)
+    t:SetBlendMode("ADD")
+    t:SetAlpha(0)
+    t.tinted = { t }
+    return t
+end
+
+function Ripple:NewRect()
+    local ring = CreateFrame("Frame", nil, self.owner)
+    ring.edges = {}
+    for i = 1, 4 do
+        local t = ring:CreateTexture(nil, "BACKGROUND")
+        t:SetColorTexture(1, 1, 1)
+        t:SetBlendMode("ADD")
+        ring.edges[i] = t
+    end
+    ring.tinted = ring.edges
+    ring:SetAlpha(0)
+    return ring
+end
+
+-- The overlay sits low in the plate, while the health bar is nested a few
+-- frames deep and would draw over a ring at its brightest, when it still lies
+-- on the bar's outline. Rings are lifted just above the bar, and the marker
+-- (the owner) one above them, so a wide ripple passing the marker doesn't
+-- brighten its icon. The owner goes first: rings are its children, and their
+-- levels are set after it so they end up where they should.
+-- A level that can't be read (a secret number throws on arithmetic) leaves
+-- the levels as they are.
+function Ripple:LiftRects()
+    local ok, level = pcall(self.bar.GetFrameLevel, self.bar)
+    if not ok or type(level) ~= "number" or Secret(level) then
+        self.level = nil
+        return
+    end
+    self.level = level + 1
+    self.owner:SetFrameLevel(self.level + 1)
+    for _, ring in ipairs(self.rects) do ring:SetFrameLevel(self.level) end
+end
+
+-- Plays around `bar` (a frame) when the mode is "bar" and there is one, else
+-- behind the marker. Meant to be called on every scan tick: a ripple already
+-- playing the same way carries on, and only its colour is updated.
+function Ripple:Play(bar, color)
+    local mode = ns.db.rippleMode
+    if mode == "off" then return self:Stop() end
+    if mode ~= "bar" then bar = nil end
+    self.color = ns.db.rippleMarkerColor and color or ns.PING_COLOR
+    local kind = bar and "rect" or "circle"
+    -- Playing state is kept in Lua, not read back from the driver: getters
+    -- on frames anchored into the nameplate tree can answer with secrets.
+    if kind ~= self.kind or bar ~= self.bar or not self.playing then
+        self:Stop()
+        self.kind, self.bar, self.t = kind, bar, 0
+        if bar then self:LiftRects() end
+        self.playing = true
+        self.driver:Show()
+    end
+end
+
+function Ripple:PlayOnPlate(plate, color)
+    self:Play(HealthBarOf(plate), color)
+end
+
+function Ripple:Stop()
+    self.playing = false
+    self.driver:Hide()
+    for _, c in ipairs(self.circles) do c:SetAlpha(0) end
+    for _, r in ipairs(self.rects) do r:SetAlpha(0) end
+    self.kind, self.bar = nil, nil
+end
+
+-- Colours a ring's textures (ring.tinted), only when the colour changed.
+local function Tint(ring, color)
+    if ring.color == color then return end
+    for _, t in ipairs(ring.tinted) do t:SetVertexColor(color[1], color[2], color[3]) end
+    ring.color = color
+end
+
+function Ripple:Update(elapsed)
+    local db = ns.db
+    self.t = self.t + elapsed
+    local period, duration = PERIOD / db.rippleSpeed, DURATION / db.rippleSpeed
+    local n = db.rippleRings
+    local rect = self.kind == "rect"
+    local rings = rect and self.rects or self.circles
+    for i = 1, math.max(n, #rings) do
+        local ring = rings[i]
+        if i > n then
+            ring:SetAlpha(0)  -- left over from a higher ring count
+        else
+            if not ring then
+                ring = rect and self:NewRect() or self:NewCircle()
+                rings[i] = ring
+                if rect and self.level then ring:SetFrameLevel(self.level) end
+            end
+            local phase = self.t - (i - 1) * period / n
+            local p = phase >= 0 and (phase % period) / duration or 1
+            if p >= 1 then
+                ring:SetAlpha(0)  -- before its first ping, or between pings
+            else
+                local e = 1 - (1 - p) ^ 2  -- ease out
+                if rect then
+                    if ring.th ~= db.rippleThickness then LayoutEdges(ring, db.rippleThickness) end
+                    Tint(ring, self.color)
+                    local d = BAR_SPREAD * db.pingSize * e
+                    ring:SetPoint("TOPLEFT", self.bar, "TOPLEFT", -d, d)
+                    ring:SetPoint("BOTTOMRIGHT", self.bar, "BOTTOMRIGHT", d, -d)
+                else
+                    Tint(ring, self.color)
+                    -- The marker's size comes from the settings, never from
+                    -- GetWidth: measuring a frame anchored into a nameplate
+                    -- raises "Can't measure restricted regions" in instances.
+                    -- Two anchors rather than CENTER + SetSize, for the same
+                    -- displacement reason as the edges above.
+                    local half = ns.OVERLAY_SIZE * (db.markerScale or 1) * db.pingSize
+                        * (CIRCLE_SCALE[1] + (CIRCLE_SCALE[2] - CIRCLE_SCALE[1]) * e) / 2
+                    ring:SetPoint("TOPLEFT", self.owner, "CENTER", -half, half)
+                    ring:SetPoint("BOTTOMRIGHT", self.owner, "CENTER", half, -half)
+                end
+                ring:SetAlpha(db.rippleAlpha * (1 - p))
+            end
+        end
+    end
+end
+
+--------------------------------------------------------------------------------
+-- Effects tab. Every change is saved at once and shows in the preview on the
+-- next frame; matched plates pick it up on the next scan tick.
+
+local MODE_LABELS = { bar = "Health bar", marker = "Marker", off = "Off" }
+-- Tall enough for the largest marker (2x) at its highest (+60 px) over the bar.
+local PREVIEW_H   = 170
+
+local function Percent(v) return ("%d%%"):format(math.floor(v * 100 + 0.5)) end
+local function Px(v) return ("%d px"):format(v) end
+local function Offset(v) return ("%+d px"):format(v) end
+
+local steppers = {}
+local preview, previewBar, previewMarker, previewIcon, colorToggle
+
+-- Moves a setting one step along its list, stopping at the ends rather than
+-- wrapping, so a click past the largest value doesn't jump to the smallest.
+local function StepSetting(key, values, delta)
+    local at = 1
+    for i, v in ipairs(values) do
+        if v == ns.db[key] then at = i end
+    end
+    ns.db[key] = values[math.max(1, math.min(#values, at + delta))]
+    ns.Refresh()
+end
+
+-- A caption and a < value > stepper at (x, y) on `page`. `needs` returns
+-- false when the setting does nothing right now (greys the arrows out).
+local function Stepper(page, x, y, width, caption, key, values, format, tooltip, needs)
+    local cap = S.Caption(page, caption)
+    cap:SetPoint("TOPLEFT", x, y)
+    local st = S.Stepper(page, width, function(delta) StepSetting(key, values, delta) end, tooltip)
+    st:SetPoint("TOPLEFT", x, y - 14)
+    st.key, st.format, st.needs = key, format, needs
+    steppers[#steppers + 1] = st
+    return st
+end
+
+local function RippleOn() return ns.db.rippleMode ~= "off" end
+local function BarRipple() return ns.db.rippleMode == "bar" end
+
+local function Build(page, width)
+    local half = (width - 8) / 2
+    local y = 0
+
+    -- Preview: a stand-in health bar with the default marker over it, running
+    -- the same ripple code as the plates. Clipped, so the largest settings
+    -- don't spill over the controls below.
+    local cap = S.Caption(page, "Preview")
+    cap:SetPoint("TOPLEFT", 0, y)
+    y = y - 14
+    preview = CreateFrame("Frame", nil, page, "BackdropTemplate")
+    preview:SetPoint("TOPLEFT", 0, y)
+    preview:SetSize(width, PREVIEW_H)
+    preview:SetClipsChildren(true)
+    S.Backdrop(preview, C.panel)
+    y = y - PREVIEW_H - 12
+
+    previewBar = CreateFrame("Frame", nil, preview, "BackdropTemplate")
+    previewBar:SetSize(130, 10)
+    previewBar:SetPoint("BOTTOM", 0, 22)
+    S.Backdrop(previewBar, { 0.05, 0.05, 0.05, 1 }, { 0, 0, 0, 1 })
+    local fill = previewBar:CreateTexture(nil, "ARTWORK")
+    fill:SetPoint("TOPLEFT", 1, -1)
+    fill:SetPoint("BOTTOMLEFT", 1, 1)
+    fill:SetWidth(128 * 0.7)
+    fill:SetColorTexture(0.80, 0.12, 0.10, 1)
+
+    previewMarker = CreateFrame("Frame", nil, preview)
+    previewIcon = previewMarker:CreateTexture(nil, "OVERLAY")
+    previewIcon:SetAllPoints()
+    previewMarker.ripple = ns.NewRipple(previewMarker)
+
+    -- Ripple --------------------------------------------------------------------
+    Stepper(page, 0, y, width, "Ripple around", "rippleMode", MODES,
+        function(v) return MODE_LABELS[v] end,
+        "Health bar: rings spread out from the nameplate's health bar\n"
+        .. "(Blizzard's, or EllesmereUI, Plater, ElvUI or Kui nameplates).\n"
+        .. "Plates where none is found (name-only plates) get rings\n"
+        .. "around the marker instead.\n"
+        .. "Marker: rings behind the marker icon.\nOff: the marker only.")
+    y = y - 40 - 8
+
+    Stepper(page, 0, y, half, "Ripple size", "pingSize", SIZES, Percent,
+        "How far the rings spread", RippleOn)
+    Stepper(page, half + 8, y, half, "Speed", "rippleSpeed", SPEEDS, Percent,
+        "How often the rings ping", RippleOn)
+    y = y - 40 - 8
+
+    Stepper(page, 0, y, half, "Rings", "rippleRings", RING_COUNTS, tostring,
+        "Rings in flight at once", RippleOn)
+    Stepper(page, half + 8, y, half, "Brightness", "rippleAlpha", BRIGHTNESS, Percent,
+        "How bright a ring is as it starts", RippleOn)
+    y = y - 40 - 8
+
+    Stepper(page, 0, y, half, "Line thickness", "rippleThickness", THICKNESSES, Px,
+        "Thickness of the rings around the health bar", BarRipple)
+    y = y - 40 - 8
+
+    colorToggle = S.Toggle(page, "Colour rings by the NPC's own marker", function(on)
+        ns.db.rippleMarkerColor = on
+        ns.Refresh()
+    end)
+    colorToggle:SetPoint("TOPLEFT", 0, y)
+    S.Tooltip(colorToggle, "Names with their own marker ({skull} etc.) ripple in that\n"
+        .. "marker's colour, so several matches stay apart. Off, every\n"
+        .. "ripple is sonar blue.")
+    y = y - 18 - 14
+
+    -- Marker (Core's settings) ---------------------------------------------------
+    Stepper(page, 0, y, half, "Marker size", "markerScale", ns.MARKER_SCALES, Percent,
+        "Size of the marker icon over the nameplate")
+    Stepper(page, half + 8, y, half, "Marker height", "markerOffset", ns.MARKER_OFFSETS, Offset,
+        "Moves the marker up or down from the nameplate,\n"
+        .. "e.g. to clear buffs and debuffs shown above it.")
+    y = y - 40 - 12
+
+    local reset = S.Button(page, "Reset ripple to defaults", width, 26)
+    reset:SetPoint("TOPLEFT", 0, y)
+    reset:SetScript("OnClick", function()
+        for key, default in pairs(DEFAULTS) do ns.db[key] = default end
+        ns.Refresh()
+    end)
+    y = y - 26
+
+    return -y
+end
+
+local function Refresh()
+    for _, st in ipairs(steppers) do
+        st.label:SetText(st.format(ns.db[st.key]))
+        local on = not st.needs or st.needs()
+        st.less:SetEnabled(on)
+        st.more:SetEnabled(on)
+        st.label:SetTextColor(unpack(on and C.text or C.muted))
+    end
+    colorToggle:SetChecked(ns.db.rippleMarkerColor)
+
+    local size = ns.OVERLAY_SIZE * ns.db.markerScale
+    previewMarker:SetSize(size, size)
+    previewMarker:ClearAllPoints()
+    previewMarker:SetPoint("BOTTOM", previewBar, "TOP", 0, 6 + ns.MARKER_GAP + ns.db.markerOffset)
+    previewIcon:SetTexture(ns.IconPath(ns.db.icon))
+    previewMarker.ripple:Play(previewBar, ns.PING_COLOR)
+end
+
+ns.RegisterTab({ title = "Effects", build = Build, refresh = Refresh })

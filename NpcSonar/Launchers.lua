@@ -6,10 +6,11 @@
 --   right-click   start or stop the scan (opens the window if no name is set)
 --   hover         tooltip with the scan state
 --
--- Minimap button: a plain named Button parented to Minimap, in the usual round
--- style. Button collectors (Enhance QoL's button sink and others) gather named
--- buttons parented to Minimap, so this also shows up in their grids. Once a
--- collector has re-parented it, the button stops positioning itself.
+-- Minimap button: a LibDataBroker launcher shown through LibDBIcon-1.0, the
+-- library most addons use. Button collectors (EllesmereUI's flyout, OneForAll's
+-- bar, Leatrix Plus, Enhance QoL's button sink ...) look for LibDBIcon buttons
+-- first and some take nothing else, and LibDBIcon follows square minimaps and
+-- saves the position. A hand-made button was missed or fought over by them.
 --
 -- Addon compartment: registered from code rather than with the .toc's
 -- AddonCompartmentFunc line, because only Retail reads that line while the
@@ -55,75 +56,45 @@ end
 --------------------------------------------------------------------------------
 -- Minimap button
 
-local mini = CreateFrame("Button", "NpcSonarMinimapButton", Minimap)
-mini:SetSize(31, 31)
-mini:SetFrameStrata("MEDIUM")
-mini:SetFrameLevel(8)
-mini:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-mini:RegisterForDrag("LeftButton")
-mini:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
-mini:Hide()
+local LDB = LibStub and LibStub("LibDataBroker-1.1", true)
+local LDBIcon = LibStub and LibStub("LibDBIcon-1.0", true)
+local NAME = "NpcSonar"   -- the LDB object name; the frame is LibDBIcon10_NpcSonar
 
-local background = mini:CreateTexture(nil, "BACKGROUND")
-background:SetSize(20, 20)
-background:SetPoint("TOPLEFT", 7, -5)
-background:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
-
-local icon = mini:CreateTexture(nil, "ARTWORK")
-icon:SetSize(19, 19)
-icon:SetPoint("TOPLEFT", 6, -6)
-icon:SetTexture(ICON)
-
-local border = mini:CreateTexture(nil, "OVERLAY")
-border:SetSize(53, 53)
-border:SetPoint("TOPLEFT")
-border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
-
-local function OwnedByMinimap()
-    return mini:GetParent() == Minimap
-end
-
-local function PlaceOnRim()
-    if not OwnedByMinimap() then return end
-    local angle = math.rad(ns.db.minimapAngle or DEFAULT_ANGLE)
-    local radius = Minimap:GetWidth() / 2 + 5
-    mini:ClearAllPoints()
-    mini:SetPoint("CENTER", Minimap, "CENTER", math.cos(angle) * radius, math.sin(angle) * radius)
-end
-
-local function FollowCursor()
-    local mx, my = Minimap:GetCenter()
-    local cx, cy = GetCursorPosition()
-    local scale = Minimap:GetEffectiveScale()
-    ns.db.minimapAngle = math.deg(math.atan2(cy / scale - my, cx / scale - mx))
-    PlaceOnRim()
-end
-
-mini:SetScript("OnDragStart", function(self)
-    if not OwnedByMinimap() then return end  -- a collector is managing it
-    self:SetScript("OnUpdate", FollowCursor)
-    GameTooltip:Hide()
-end)
-mini:SetScript("OnDragStop", function(self)
-    self:SetScript("OnUpdate", nil)
-end)
-mini:SetScript("OnClick", function(_, mouseButton) OnLauncherClick(mouseButton) end)
-mini:SetScript("OnEnter", function(self) ShowTooltip(self) end)
-mini:SetScript("OnLeave", function() GameTooltip:Hide() end)
-
-function ns.UpdateMinimapButton()
-    if ns.db.minimapHidden then
-        mini:Hide()
-    else
-        PlaceOnRim()
-        mini:Show()
+-- LibDBIcon's saved state ({ minimapPos, hide }). The hand-made button saved
+-- `minimapAngle` (degrees, same zero and direction) and `minimapHidden`; carry
+-- both over once.
+local function IconDb()
+    local db = ns.db
+    if type(db.minimapIcon) ~= "table" then
+        db.minimapIcon = {
+            minimapPos = db.minimapAngle or DEFAULT_ANGLE,
+            hide = db.minimapHidden and true or nil,
+        }
+        db.minimapAngle, db.minimapHidden = nil, nil
     end
+    return db.minimapIcon
+end
+
+local launcher = LDB and LDB:NewDataObject(NAME, {
+    type = "launcher",
+    label = "NPC Sonar",
+    icon = ICON,
+    OnClick = function(_, mouseButton) OnLauncherClick(mouseButton) end,
+    OnEnter = function(self) ShowTooltip(self) end,
+    OnLeave = function() GameTooltip:Hide() end,
+})
+
+local function RegisterMinimapButton()
+    if not (launcher and LDBIcon) or LDBIcon:IsRegistered(NAME) then return end
+    LDBIcon:Register(NAME, launcher, IconDb())
 end
 
 function ns.ToggleMinimapButton()
-    ns.db.minimapHidden = not ns.db.minimapHidden
-    ns.UpdateMinimapButton()
-    ns.Print(ns.db.minimapHidden
+    if not (launcher and LDBIcon) then return end
+    local db = IconDb()
+    db.hide = not db.hide or nil
+    if db.hide then LDBIcon:Hide(NAME) else LDBIcon:Show(NAME) end
+    ns.Print(db.hide
         and "Minimap button hidden. Type /npcsonar minimap to show it again."
         or "Minimap button shown.")
 end
@@ -150,6 +121,6 @@ end
 
 -- Called by Core once the saved settings exist.
 function ns.SetupLaunchers()
-    ns.UpdateMinimapButton()
+    RegisterMinimapButton()
     RegisterCompartment()
 end

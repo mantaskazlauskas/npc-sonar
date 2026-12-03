@@ -7,11 +7,20 @@
 ## Category: Quests
 ## IconTexture: Interface\AddOns\NpcSonar\Media\sonar_search
 
+# Vendored libraries: the standard minimap button stack, so button collectors
+# (EllesmereUI, OneForAll, Leatrix Plus, ...) recognise our button.
+Libs\LibStub\LibStub.lua
+Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
+Libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
+Libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
+
 # Core first: the other files call into it at runtime, and Core only calls
 # their hooks (ns.SetStatus, ns.Refresh, ns.UpdateMarkButton,
 # ns.UpdateIndicator) once something is scanning, by which point they have
 # loaded. Style before the files that build widgets from it; MarkButton
-# and Radar read ns.Style at file scope.
+# and Radar read ns.Style at file scope. Effects registers its settings and
+# window tab with Core at file scope, so it needs Core and Style first; it can
+# be removed (plates then get a marker and no ripple, and no Effects tab).
 # Bindings.xml is picked up by the client automatically and is not listed.
 Core.lua
 Pin.lua
@@ -19,6 +28,7 @@ Lists.lua
 Sightings.lua
 Quests.lua
 Style.lua
+Effects.lua
 UI.lua
 MarkButton.lua
 Radar.lua

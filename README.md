@@ -45,6 +45,10 @@ alerts you. It's meant for quests where the mob you need patrols.
   values are restored when the scan stops, at logout, and at next login.
 - **Stop looking for an NPC once it dies:** a found NPC seen dead drops its name
   from the running scan; the scan stops when no names are left.
+- **Skip NPCs tagged by other players:** a match tagged by someone outside
+  your group (no credit for you) gets no alert and a greyed marker, and the
+  badge targets an untagged match instead, or nothing. Out of combat only;
+  in combat the badge targets by name and may pick a tagged one.
 - When a match is found, you get a chat line, an on-screen raid-warning
   message, a sound, and a taskbar flash if the game isn't focused.
 - **Radar (Track rares on the minimap with an arrow):** matching minimap
@@ -60,7 +64,12 @@ alerts you. It's meant for quests where the mob you need patrols.
   sessions. **Waypoint**, **Share** (group chat, or guild when solo) and
   **Log** act on them; also `/npcsonar waypoint|share|log`.
 - **Default sound** picks the sound for NPCs whose sound is Default. Use the arrows to step through the game's alert sounds (each one plays as you pick it), click the name to hear it again, or choose **None**. Only sounds your client has are listed.
-- **Ripple size** makes the sonar rings behind the nameplate marker smaller or bigger, from 50% to 250% of the default. **Marker height** moves the marker down (to −20 px) or up (to +60 px) from its default spot just above the nameplate, for example to clear buffs and debuffs shown there. Marked plates pick up either change within a moment.
+- **Effects tab** (next to **Scan** at the top of the window) sets up the sonar ripple and the marker, with a live preview:
+  - **Ripple around**: **Health bar** (rings spread out from the nameplate's health bar; this works with Blizzard's nameplates and with EllesmereUI, Plater, ElvUI and Kui nameplates; plates where no health bar is found, such as name-only friendly plates, get rings around the marker instead), **Marker** (rings behind the marker icon) or **Off**.
+  - **Ripple size** (50%–250%), **Speed** (50%–200%), **Rings** in flight at once (1–4), **Brightness** (30%–100%) and **Line thickness** of the health-bar rings (1–4 px).
+  - **Colour rings by the NPC's own marker**: names with their own `{tag}` ripple in that marker's colour; off, every ripple is sonar blue.
+  - **Marker size** (50%–200%) and **Marker height**, which moves the marker down (to −20 px) or up (to +60 px) from its default spot just above the nameplate, for example to clear buffs and debuffs shown there.
+  - **Reset ripple to defaults** puts the ripple settings back. Marked plates pick up every change within a moment.
 
 ## Marking
 
@@ -92,6 +101,13 @@ available to the Blizzard UI" popup. So marking works in two parts:
    [@target,help,nodead] assist; [@target,exists,nodead] warning`. When names
    carry their own markers, each name is cleared, targeted and marked in turn,
    and a last pass leaves you targeting the first-listed name that's around.
+
+   With *Skip NPCs tagged by other players* on, a name whose NPC has a
+   nameplate is targeted by that plate instead (`/target
+   [@nameplate7,exists,nodead]`), picked from the untagged matches, and left
+   out when every match is tagged. Macro conditionals can't check tagging and
+   plate units shuffle, so this happens only out of combat: the macro goes
+   back to names just before combat starts.
 
 The badge is a secure button, so the game won't let it change during combat.
 If you start or stop a scan, or edit the name or marker mid-fight, it updates

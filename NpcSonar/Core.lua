@@ -25,22 +25,42 @@ local DEFAULTS = {
     pinTarget = true, -- while scanning, hold the target's plate at the screen edge (Pin.lua)
     friendlyPlates = true, -- while scanning, show friendly NPC nameplates so they can be found (Pin.lua)
     doneOnDeath = true, -- stop looking for a name once an NPC found under it dies
+    skipTapped = true, -- ignore NPCs tagged by someone outside your group (alerts and the badge)
     badge   = true,   -- show the sonar badge; its keybind works either way (MarkButton.lua)
     radar   = true,   -- detect matching rares on the minimap and point at them (Radar.lua)
     waypoint = true,  -- drop a map waypoint on rares the radar finds (Sightings.lua)
     sound   = "RAID_WARNING",  -- a SOUNDKIT key, or "NONE"
-    pingSize = 1,     -- ripple ring size, a multiple of the default (ns.PING_SIZES)
+    markerScale = 1,  -- nameplate marker's size, a multiple of the default (ns.MARKER_SCALES)
     markerOffset = 0, -- nameplate marker's height above its default spot, in px (ns.MARKER_OFFSETS)
     questMode = "off", -- scan for quests in the log on its own: "off", "zone" or "all" (Quests.lua)
 }
 
--- Steps offered in the window for the ripple size and the marker height. A
+-- Steps offered in the window (Effects tab) for the marker's size and height. A
 -- saved value outside its list is reset to the default at load.
-ns.PING_SIZES = { 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5 }
+ns.MARKER_SCALES = { 0.5, 0.75, 1, 1.25, 1.5, 2 }
 ns.MARKER_OFFSETS = { -20, -15, -10, -5, 0, 5, 10, 15, 20, 25, 30, 40, 50, 60 }
 
 -- The automatic quest scan's choices, in the order the window steps through them.
 ns.QUEST_MODES = { "off", "zone", "all" }
+
+-- Settings a module brings with it (Effects.lua), so Core doesn't list them.
+-- At load each is filled from its default, and a saved value that isn't one
+-- of `allowed` (when given) is reset to it, as for the settings above.
+-- Register at file scope: they are applied on ADDON_LOADED.
+local moduleSettings = {}
+function ns.RegisterSetting(key, default, allowed)
+    moduleSettings[key] = { default = default, allowed = allowed }
+end
+
+-- Window tabs a module adds after the window's own Scan tab. UI.lua builds
+-- them, in registration order, the first time the window opens:
+--   { title = "Effects",
+--     build = function(page) ... return contentHeight end,  -- lay out on `page`
+--     refresh = function() end }                             -- from ns.Refresh
+ns.windowTabs = {}
+function ns.RegisterTab(def)
+    ns.windowTabs[#ns.windowTabs + 1] = def
+end
 
 ns.ICON_NAMES = { "Star", "Circle", "Diamond", "Triangle", "Moon", "Square", "Cross", "Skull" }
 
@@ -101,6 +121,7 @@ end
 local SCAN_INTERVAL  = 0.3
 local ALERT_COOLDOWN = 3    -- seconds between alerts, so a pack of matches is one alert
 local OVERLAY_SIZE   = 32
+ns.OVERLAY_SIZE = OVERLAY_SIZE  -- the Effects tab's preview draws its marker to match
 
 local issecretvalue = issecretvalue
 
@@ -178,6 +199,13 @@ function ns.PauseAutoQuests() end
 function ns.SetQuestMode(_mode) end
 
 ns.found = false  -- a match is in range right now; drives the badge colour
+
+-- For the badge macro (MarkButton.lua): each lower-cased macro name (a wanted
+-- entry, or a display name found for a quest) that has a nameplate, mapped to
+-- the plate unit of an untagged match, or false when every plate showing it
+-- is tagged by someone else. Names without a plate are absent. Only filled
+-- while skipTapped is on.
+ns.platePicks = {}
 
 --------------------------------------------------------------------------------
 -- What to look for. NpcSonarDB.npcs is a list of rows, one per NPC, as the
@@ -349,85 +377,46 @@ local function Match(unit)
 end
 
 --------------------------------------------------------------------------------
+-- True when the unit is tagged by someone outside your group, so killing it
+-- gives you no credit, and the setting says to skip such NPCs. An unreadable
+-- answer counts as untagged.
+local function SkipTapped(unit)
+    return ns.db.skipTapped and UnitIsTapDenied ~= nil and Clean(UnitIsTapDenied(unit)) == true
+end
+
+--------------------------------------------------------------------------------
 -- Nameplate overlays. One per plate frame, reused as plates are recycled; the
--- overlay is a child of the plate so it moves, scales and hides with it.
---
--- Behind the icon, sonar rings expand and fade on a loop. Each ring has its
--- own looping group with the same period (duration + end delay), and ring i
--- is started (i-1)/PING_RINGS of a period after the first, so the pings are
--- evenly spaced and may overlap. The stagger is a timer rather than a start
--- delay: a start delay counts on every loop, and pushing a late ring's delay
--- past the period would need a negative end delay. The ring's base alpha is
--- 0, so it is invisible while stopped or waiting out its end delay.
+-- overlay is a child of the plate so it moves, scales and hides with it. It
+-- shows the marker icon; the sonar ripple around it (or around the plate's
+-- health bar) is drawn by the Effects module through ns.NewRipple.
 
-local MARKER_GAP    = 2                     -- px between plate top and marker at height 0
-local PING_TEXTURE  = "Interface\\AddOns\\NpcSonar\\Media\\ping_ring"
-local PING_COLOR    = { 0.25, 0.70, 0.95 }  -- the badge's sonar blue
-local PING_RINGS    = 2
-local PING_DURATION = 1.2                   -- one ring's expand-and-fade
-local PING_PERIOD   = 1.6                   -- time between pings of one ring
-local PING_SCALE    = { 0.6, 2.4 }          -- relative to the ring's size: OVERLAY_SIZE * db.pingSize
+local MARKER_GAP = 2                       -- px between plate top and marker at height 0
+ns.MARKER_GAP = MARKER_GAP                 -- for the Effects tab's preview
 
-assert(PING_PERIOD >= PING_DURATION, "PING_PERIOD must cover PING_DURATION")
+-- The badge's sonar blue: the ripple and radar arrow colour for names without
+-- their own marker. Shared with Effects.lua.
+ns.PING_COLOR = { 0.25, 0.70, 0.95 }
 
 -- Colour for a wanted entry's rings and radar arrow: its marker's colour when
 -- the name has a {tag}, else the sonar blue.
 function ns.ColorFor(want)
-    return ICON_COLORS[wantedIcon[want]] or PING_COLOR
+    return ICON_COLORS[wantedIcon[want]] or ns.PING_COLOR
 end
+
+-- Provided by Effects.lua: returns a ripple object for an overlay frame, with
+-- :PlayOnPlate(plate, color) and :Stop(). Without that module, plates get the
+-- marker and no ripple.
+function ns.NewRipple(_overlay) return nil end
 
 local overlays = {}
-
-local function AddPingRing(o)
-    local ring = o:CreateTexture(nil, "BACKGROUND")
-    ring:SetTexture(PING_TEXTURE)
-    ring:SetBlendMode("ADD")
-    ring:SetVertexColor(PING_COLOR[1], PING_COLOR[2], PING_COLOR[3])
-    ring:SetPoint("CENTER")
-    ring:SetSize(OVERLAY_SIZE, OVERLAY_SIZE)
-    ring:SetAlpha(0)
-
-    local ag = ring:CreateAnimationGroup()
-    ag:SetLooping("REPEAT")
-
-    local scale = ag:CreateAnimation("Scale")
-    scale:SetScaleFrom(PING_SCALE[1], PING_SCALE[1])
-    scale:SetScaleTo(PING_SCALE[2], PING_SCALE[2])
-    scale:SetSmoothing("OUT")
-
-    local fade = ag:CreateAnimation("Alpha")
-    fade:SetFromAlpha(0.9)
-    fade:SetToAlpha(0)
-
-    for _, anim in ipairs({ scale, fade }) do
-        anim:SetDuration(PING_DURATION)
-        anim:SetEndDelay(PING_PERIOD - PING_DURATION)
-    end
-    return ag
-end
-
--- Stops every ring and starts them again in phase. The token makes timers
--- left over from an earlier start do nothing if they fire after a restart.
-local function StartPings(o)
-    o.pingToken = (o.pingToken or 0) + 1
-    local token = o.pingToken
-    for i, ag in ipairs(o.pings) do
-        ag:Stop()
-        local delay = (i - 1) * PING_PERIOD / PING_RINGS
-        if delay == 0 then
-            ag:Play()
-        else
-            C_Timer.After(delay, function()
-                if o.pingToken == token then ag:Play() end
-            end)
-        end
-    end
-end
 
 -- `want` is the wanted entry the unit matched: it picks the marker, and a
 -- name with its own {tag} gets rings in that marker's colour so several
 -- matches stay apart. Untagged names keep the sonar blue.
-local function ShowOverlay(unit, want)
+-- A `tapped` match (tagged by someone else) gets a faded, grey marker and no
+-- rings, so it is still visible but doesn't call for attention.
+local TAPPED_ALPHA = 0.5
+local function ShowOverlay(unit, want, tapped)
     local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
     if not ok or not plate then return end
 
@@ -438,39 +427,37 @@ local function ShowOverlay(unit, want)
         local created
         created, o = pcall(CreateFrame, "Frame", nil, plate)
         if not created then return end
-        o:SetSize(OVERLAY_SIZE, OVERLAY_SIZE)
         o.tex = o:CreateTexture(nil, "OVERLAY")
         o.tex:SetAllPoints()
-        o.pings = {}
-        for i = 1, PING_RINGS do
-            o.pings[i] = AddPingRing(o)
-        end
+        o.ripple = ns.NewRipple(o)
         overlays[plate] = o
     end
-    -- Re-anchored only when the marker height setting changed. The offset is
-    -- in the plate's own scale, so it shrinks and grows with the plate.
+    -- Size and height are set on every show so a change in the window is
+    -- picked up on the next scan tick. Both are in the plate's own scale, so
+    -- they shrink and grow with the plate.
+    -- Placed by two anchors rather than one anchor plus SetSize: inside the
+    -- nameplate's restricted subtree, single-point + size regions are seen
+    -- drawing displaced from their anchor (docs/nameplate-effects.md).
+    local size = OVERLAY_SIZE * (ns.db.markerScale or 1)
     local offset = ns.db.markerOffset or 0
-    if o.offset ~= offset then
+    if o.offset ~= offset or o.size ~= size then
+        local bottom = MARKER_GAP + offset
         o:ClearAllPoints()
-        o:SetPoint("BOTTOM", plate, "TOP", 0, MARKER_GAP + offset)
-        o.offset = offset
+        o:SetPoint("BOTTOMLEFT", plate, "TOP", -size / 2, bottom)
+        o:SetPoint("TOPRIGHT", plate, "TOP", size / 2, bottom + size)
+        o.offset, o.size = offset, size
     end
     o.tex:SetTexture(ns.IconPath(ns.IconFor(want)))
-    local color = ns.ColorFor(want)
-    -- The Scale animation is relative to the texture's size, so resizing the
-    -- ring scales the whole ripple, start and end alike, without rebuilding
-    -- the animation. Done on every show so a change in the window is picked
-    -- up on the next scan tick.
-    local ringSize = OVERLAY_SIZE * (ns.db.pingSize or 1)
-    for _, ag in ipairs(o.pings) do
-        local ring = ag:GetParent()
-        ring:SetVertexColor(color[1], color[2], color[3])
-        ring:SetSize(ringSize, ringSize)
-    end
+    o.tex:SetDesaturated(tapped)
+    o:SetAlpha(tapped and TAPPED_ALPHA or 1)
     o:Show()
-    -- The first ring is played at once on every start, so if it isn't
-    -- playing the set was never started or has been stopped.
-    if not o.pings[1]:IsPlaying() then StartPings(o) end
+    if o.ripple then
+        if tapped then
+            o.ripple:Stop()
+        else
+            o.ripple:PlayOnPlate(plate, ns.ColorFor(want))
+        end
+    end
     o.used = true
 end
 
@@ -579,25 +566,68 @@ local function CheckDeath(unit)
     return false
 end
 
+-- Records a matching plate for the badge macro, under both keys a macro name
+-- can have. An untagged plate replaces `false`; your current target wins over
+-- other untagged plates, so pressing the key doesn't swap between two NPCs of
+-- the same name.
+local function PickPlate(picks, unit, key, tapped)
+    local cur = picks[key]
+    if tapped then
+        if cur == nil then picks[key] = false end
+    elseif not cur or Clean(UnitIsUnit(unit, "target")) then
+        picks[key] = unit
+    end
+end
+
+-- A string that changes whenever the picks would change the macro.
+local function PicksKey(picks)
+    local keys = {}
+    for k, v in pairs(picks) do keys[#keys + 1] = k .. "=" .. tostring(v) end
+    table.sort(keys)
+    return table.concat(keys, ";")
+end
+local lastPicksKey = ""
+
 local function Scan()
     if not ns.scanning then return end
-    local firstName, firstWant, sawHidden
+    local firstName, firstWant, sawHidden, tappedName, tappedWant
+    local picks = {}
 
     for _, unit in ipairs(UNITS) do
         if ns.db.doneOnDeath and next(alerted) and CheckDeath(unit) then return end
         local name, want = Match(unit)
         if name then
-            if not firstName then firstName, firstWant = name, want end
-            if PLATE_UNITS[unit] then ShowOverlay(unit, want) end
-            -- Level and model info is kept for named rares; quest packs would
-            -- only fill the saved variables.
-            if not ns.IsQuestWant(want) then ns.NoteUnit(unit) end
-            Alert(unit, name, want)
+            local tapped = SkipTapped(unit)
+            if PLATE_UNITS[unit] then
+                ShowOverlay(unit, want, tapped)
+                if ns.db.skipTapped then
+                    PickPlate(picks, unit, want, tapped)
+                    PickPlate(picks, unit, name:lower(), tapped)
+                end
+            end
+            if tapped then
+                if not tappedName then tappedName, tappedWant = name, want end
+            else
+                if not firstName then firstName, firstWant = name, want end
+                -- Level and model info is kept for named rares; quest packs
+                -- would only fill the saved variables.
+                if not ns.IsQuestWant(want) then ns.NoteUnit(unit) end
+                Alert(unit, name, want)
+            end
         elseif want then
             sawHidden = true
         end
     end
     HideOverlays(true)
+
+    -- The macro can only change out of combat; in combat it targets by name
+    -- (see MarkButton.lua), and is rebuilt from the picks once combat ends.
+    ns.platePicks = picks
+    local key = PicksKey(picks)
+    if key ~= lastPicksKey and not InCombatLockdown() then
+        lastPicksKey = key
+        ns.UpdateMarkButton()
+    end
     ns.QuestPassDone()
     ns.RadarTick()
 
@@ -610,6 +640,13 @@ local function Scan()
     if firstName then
         ns.SetStatus(("|cff00ff00Found:|r %s %s\n%s to target it and set a raid marker.")
             :format(ns.IconString(ns.IconFor(firstWant)), firstName, ns.ClickHint()))
+    elseif tappedName then
+        -- The badge only skips what it saw on a nameplate, and only out of
+        -- combat; otherwise it targets by name and may still pick this one.
+        local skipped = picks[tappedWant] == false and not InCombatLockdown()
+        ns.SetStatus(("|cff888888Tagged:|r %s is tagged by another player%s")
+            :format(tappedName, skipped and ", so the badge skips it."
+                or ". The badge may still target it."))
     elseif sawHidden then
         -- The secure macro runs in Blizzard code, which can still read names,
         -- so the button keeps working where the scan has gone blind.
@@ -697,6 +734,7 @@ function ns.Start(text, questsOnly)
 
     ns.scanning = true
     wipe(alerted)
+    ns.platePicks, lastPicksKey = {}, ""
     lastAlertAt = -math.huge
     HideOverlays(false)
     if not ticker then ticker = C_Timer.NewTicker(SCAN_INTERVAL, Scan) end
@@ -719,6 +757,7 @@ end
 function ns.Stop(byPlayer)
     if byPlayer then ns.PauseAutoQuests() end
     ns.scanning = false
+    ns.platePicks, lastPicksKey = {}, ""
     if ticker then ticker:Cancel(); ticker = nil end
     ns.UpdatePinning()
     ns.RadarScan()  -- hides the arrow now that nothing is scanning
@@ -789,8 +828,8 @@ events:SetScript("OnEvent", function(self, event, arg1)
             and not (SOUNDKIT and SOUNDKIT[NpcSonarDB.sound]) then
             NpcSonarDB.sound = nil -- saved on a client that had this sound; this one doesn't
         end
-        if NpcSonarDB.pingSize ~= nil and not tContains(ns.PING_SIZES, NpcSonarDB.pingSize) then
-            NpcSonarDB.pingSize = nil
+        if NpcSonarDB.markerScale ~= nil and not tContains(ns.MARKER_SCALES, NpcSonarDB.markerScale) then
+            NpcSonarDB.markerScale = nil
         end
         if NpcSonarDB.markerOffset ~= nil and not tContains(ns.MARKER_OFFSETS, NpcSonarDB.markerOffset) then
             NpcSonarDB.markerOffset = nil
@@ -801,6 +840,12 @@ events:SetScript("OnEvent", function(self, event, arg1)
         for k, v in pairs(DEFAULTS) do
             if NpcSonarDB[k] == nil then NpcSonarDB[k] = v end
         end
+        for k, def in pairs(moduleSettings) do
+            local v = NpcSonarDB[k]
+            if v == nil or (def.allowed and not tContains(def.allowed, v)) then
+                NpcSonarDB[k] = def.default
+            end
+        end
         MigrateRows(NpcSonarDB)
         ns.db = NpcSonarDB
         self:UnregisterEvent("ADDON_LOADED")
@@ -808,7 +853,24 @@ events:SetScript("OnEvent", function(self, event, arg1)
         self:RegisterEvent("NAME_PLATE_UNIT_ADDED")
         self:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
         self:RegisterEvent("PLAYER_TARGET_CHANGED")
+        -- A plate going away, or a match being tagged, changes what the
+        -- badge should target; rescan at once so its macro follows. A tag
+        -- change comes as UNIT_FACTION (Blizzard's target frame greys out
+        -- on it too).
+        self:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
+        self:RegisterEvent("UNIT_FACTION")
         ns.SetupLaunchers()
+        return
+    end
+    -- Only the macro cares, and it can't change in combat; the ticker covers the rest.
+    if event == "UNIT_FACTION" and not (ns.scanning and ns.db.skipTapped
+            and PLATE_UNITS[arg1] and not InCombatLockdown()) then
+        return
+    end
+    -- The plate unit still exists while its removal event runs; look again
+    -- once it is gone.
+    if event == "NAME_PLATE_UNIT_REMOVED" then
+        if ns.scanning then C_Timer.After(0, Scan) end
         return
     end
     Scan()

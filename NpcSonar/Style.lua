@@ -159,3 +159,44 @@ function S.Input(parent, width, height, placeholder)
     e:SetScript("OnEscapePressed", e.ClearFocus)
     return e
 end
+
+--------------------------------------------------------------------------------
+-- Hover tooltip for any widget. Hooked, so the widget's own OnEnter/OnLeave
+-- scripts keep working.
+
+function S.Tooltip(widget, text)
+    widget:HookScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(text)
+        GameTooltip:Show()
+    end)
+    widget:HookScript("OnLeave", GameTooltip_Hide)
+end
+
+--------------------------------------------------------------------------------
+-- Stepper: < value > in one row, `width` wide. onStep(delta) gets -1 or 1;
+-- the caller changes the setting and sets row.label. The value box takes the
+-- tooltip, if one is given.
+
+function S.Stepper(parent, width, onStep, tooltip)
+    local row = CreateFrame("Frame", nil, parent)
+    row:SetSize(width, 26)
+    local less = S.Button(row, "<", 28, 26)
+    less:SetPoint("LEFT")
+    local more = S.Button(row, ">", 28, 26)
+    more:SetPoint("RIGHT")
+    local box = CreateFrame("Frame", nil, row, "BackdropTemplate")
+    box:SetPoint("TOPLEFT", less, "TOPRIGHT", 4, 0)
+    box:SetPoint("BOTTOMRIGHT", more, "BOTTOMLEFT", -4, 0)
+    S.Backdrop(box, C.panel)
+    row.label = S.Font(box, 12, C.text)
+    row.label:SetPoint("CENTER")
+    if tooltip then
+        box:EnableMouse(true)
+        S.Tooltip(box, tooltip)
+    end
+    less:SetScript("OnClick", function() onStep(-1) end)
+    more:SetScript("OnClick", function() onStep(1) end)
+    row.less, row.more = less, more
+    return row
+end
