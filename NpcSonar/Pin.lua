@@ -1,7 +1,9 @@
 --------------------------------------------------------------------------------
--- NPC Sonar -- game settings changed while a scan runs
+-- NPC Sonar -- game settings the addon changes and puts back
 --
--- Two options change console variables (CVars) for the length of a scan:
+-- Two options here change console variables (CVars) for the length of a scan.
+-- Modules add their own with ns.RegisterCVarOption (Objects.lua), which may
+-- also hold them whenever the option is on, scanning or not.
 --
 -- Keep target's nameplate on screen (pinTarget). Addons can't place a
 -- nameplate themselves (no world-to-screen API, and NPC positions are
@@ -22,11 +24,11 @@
 -- setting already does the job, so we never downgrade it.
 --
 -- The player's values are saved in NpcSonarDB.pinBackup first and put back
--- when the scan stops or an option is turned off, at logout, and again at
--- login in case the game closed mid-scan. NpcSonarDB.pinKey records which
--- rules are in effect. A value the player changed themselves while scanning
--- is left alone. CVars can't be changed in combat, so a change requested
--- then waits for PLAYER_REGEN_ENABLED.
+-- when the scan stops (unless the option is an `always` one), when the option
+-- is turned off, at logout, and again at login if that failed. NpcSonarDB.pinKey
+-- records which rules are in effect. A value the player changed themselves
+-- meanwhile is left alone. CVars can't be changed in combat, so a change
+-- requested then waits for PLAYER_REGEN_ENABLED.
 --------------------------------------------------------------------------------
 
 local _, ns = ...
@@ -35,18 +37,28 @@ local function ReadCVar(name)
     if C_CVar and C_CVar.GetCVar then return C_CVar.GetCVar(name) end
     return GetCVar(name)
 end
+ns.ReadCVar = ReadCVar
 
--- True only when the write went through: C_CVar.SetCVar can refuse by
--- returning false without raising. The old global returns nothing, which
--- counts as success.
+-- Values are compared as numbers: the client may hand "30" back as "30.000000".
+local function Same(a, b)
+    return a == b or (tonumber(a) ~= nil and tonumber(a) == tonumber(b))
+end
+
+-- Writes a CVar and returns what it holds afterwards, or nil when the write was
+-- refused. Read back rather than trusted: a refusal can raise, return false or
+-- return nothing, and the client may clamp a value.
 local function WriteCVar(name, value)
     local set = (C_CVar and C_CVar.SetCVar) or SetCVar
     local ok, res = pcall(set, name, value)
-    return ok and res ~= false
+    if not ok or res == false then return nil end
+    return ReadCVar(name)
 end
 
-local function AtLeast(min)
-    return function(v) local n = tonumber(v); return n ~= nil and n >= min end
+-- Whether the player's own value already does a rule's job: it lies between
+-- the rule's `min` and `max` (either may be left out).
+local function Satisfied(rule, value)
+    local n = tonumber(value)
+    return n ~= nil and n >= (rule.min or -math.huge) and n <= (rule.max or math.huge)
 end
 
 -- Each option lists sets of rules, best first. Only the first set whose lead
@@ -59,13 +71,13 @@ local OPTIONS = {
         option = "pinTarget",
         sets = {
             {
-                { cvar = "nameplateTargetRadialPosition", value = "1", ok = AtLeast(1) },
+                { cvar = "nameplateTargetRadialPosition", value = "1", min = 1 },
             },
             {
-                { cvar = "nameplateOtherTopInset",    value = INSET, ok = AtLeast(0) },
-                { cvar = "nameplateOtherBottomInset", value = INSET, ok = AtLeast(0) },
-                { cvar = "nameplateLargeTopInset",    value = INSET, ok = AtLeast(0) },
-                { cvar = "nameplateLargeBottomInset", value = INSET, ok = AtLeast(0) },
+                { cvar = "nameplateOtherTopInset",    value = INSET, min = 0 },
+                { cvar = "nameplateOtherBottomInset", value = INSET, min = 0 },
+                { cvar = "nameplateLargeTopInset",    value = INSET, min = 0 },
+                { cvar = "nameplateLargeBottomInset", value = INSET, min = 0 },
             },
         },
     },
@@ -73,20 +85,29 @@ local OPTIONS = {
         option = "friendlyPlates",
         sets = {
             {
-                { cvar = "nameplateShowFriendlyNPCs", value = "1", ok = AtLeast(1) },
+                { cvar = "nameplateShowFriendlyNPCs", value = "1", min = 1 },
             },
         },
     },
 }
 
+-- Adds an option in the format above. `option` is the saved setting that turns
+-- it on; `always = true` holds its CVars whenever it is on, not only during a
+-- scan. `active` (optional) is a function that can hold the option back for
+-- now; call ns.UpdatePinning when its answer changes. Register at file scope:
+-- the login pass applies them.
+function ns.RegisterCVarOption(def)
+    OPTIONS[#OPTIONS + 1] = def
+end
+
 -- The rules wanted right now: those of every option that is on, while a scan
--- runs; none otherwise. Also returns a key naming them, to compare with what
--- is in effect.
+-- runs or when the option is an `always` one, unless its `active` says no.
+-- Also returns a key naming them, to compare with what is in effect.
 local function WantedRules()
     local rules, names = {}, {}
-    if not ns.scanning then return rules, "" end
     for _, o in ipairs(OPTIONS) do
-        if ns.db[o.option] then
+        if ns.db[o.option] and (o.always or ns.scanning)
+            and (not o.active or o.active()) then
             for _, set in ipairs(o.sets) do
                 if ReadCVar(set[1].cvar) ~= nil then
                     for _, r in ipairs(set) do
@@ -104,21 +125,33 @@ end
 
 local waiter = CreateFrame("Frame")
 
--- A CVar still in the backup (its restore failed earlier) is ours already:
--- its saved original is kept rather than replaced by our own value.
-local function Apply(rules, key)
+-- Sets one rule's CVar unless the value there already does the job, and backs
+-- up what it replaced. `set` is the value as the client kept it.
+local function Hold(rule, backup)
+    local cur = ReadCVar(rule.cvar)
+    if cur == nil or Satisfied(rule, cur) then return end
+    local got = WriteCVar(rule.cvar, rule.value)
+    if got ~= nil and not Same(got, cur) then
+        backup[rule.cvar] = { old = cur, set = got }
+    end
+end
+
+-- `held` names the CVars already wanted before this change. They are skipped:
+-- if one no longer has our value, the player changed it. So is a CVar still in
+-- the backup (its restore failed earlier): it is ours already, and its saved
+-- original must not be replaced by our own value.
+local function Apply(rules, key, held)
     local backup = ns.db.pinBackup or {}
     for _, r in ipairs(rules) do
-        if not backup[r.cvar] then
-            local cur = ReadCVar(r.cvar)
-            if cur ~= nil and not r.ok(cur) and WriteCVar(r.cvar, r.value) then
-                backup[r.cvar] = { old = cur, set = r.value }
-            end
-        end
+        if not backup[r.cvar] and not held[r.cvar] then Hold(r, backup) end
     end
     ns.db.pinBackup = backup
     ns.db.pinKey = key
 end
+
+-- What was put back since login, until the settings have settled (see Settle):
+-- CVar -> its backup entry. Nil afterwards.
+local justRestored = {}
 
 -- An entry is dropped once it is restored or no longer ours to restore. One
 -- whose write fails stays in the backup, and so does the backup, so the next
@@ -128,23 +161,38 @@ end
 local function Restore(keep)
     local backup = ns.db.pinBackup or {}
     for cvar, b in pairs(backup) do
-        -- Kept entries carry over; Apply skips them because they are still
-        -- backed up.
         if not (keep and keep[cvar]) then
             -- Only undo our own change; a value the player set meanwhile stays.
-            local ours = tonumber(ReadCVar(cvar)) == tonumber(b.set)
-            if not ours or WriteCVar(cvar, b.old) then backup[cvar] = nil end
+            if not Same(ReadCVar(cvar), b.set) then
+                backup[cvar] = nil
+            elseif Same(WriteCVar(cvar, b.old), b.old) then
+                backup[cvar] = nil
+                if justRestored then justRestored[cvar] = b end
+            end
         end
     end
     ns.db.pinBackup = next(backup) and backup or nil
     ns.db.pinKey = nil
 end
 
--- Brings the CVars in line with the scan state and the options. Called on
--- Start, Stop, option toggles, login and after combat. When what is wanted
--- changes, CVars the new rules no longer want are put back and the rest are
--- applied, which keeps the bookkeeping to one backup.
-function ns.UpdatePinning()
+-- Writing a CVar can fire events at once, and their handlers may call
+-- UpdatePinning while a pass is still going through the backup. Such a call
+-- only asks for another pass. After PLAYER_LOGOUT nothing may be set again.
+local busy, again, loggingOut = false, false, false
+local function Guarded(pass)
+    if loggingOut then return end
+    if busy then again = true; return end
+    busy = true
+    local ok, err = pcall(pass)
+    busy = false
+    if not ok then geterrorhandler()(err) end
+    if again then
+        again = false
+        ns.UpdatePinning()
+    end
+end
+
+local function UpdatePass()
     local rules, key = WantedRules()
     -- A backup without a key comes from 1.0.0, before keys; treat it as stale.
     local current = ns.db.pinKey or (ns.db.pinBackup and "?") or ""
@@ -153,24 +201,92 @@ function ns.UpdatePinning()
         waiter:RegisterEvent("PLAYER_REGEN_ENABLED")
         return
     end
-    local keep = {}
+    local keep, held = {}, {}
     for _, r in ipairs(rules) do keep[r.cvar] = true end
+    for cvar in current:gmatch("[^,]+") do held[cvar] = true end
     Restore(keep)
-    if key ~= "" then Apply(rules, key) end
+    if key ~= "" then Apply(rules, key, held) end
+end
+
+-- Brings the CVars in line with the scan state and the options. Called on
+-- Start, Stop, option toggles, login and after combat. When what is wanted
+-- changes, CVars the new rules no longer want are put back and the newly
+-- wanted ones are applied, which keeps the bookkeeping to one backup.
+function ns.UpdatePinning()
+    Guarded(UpdatePass)
+end
+
+-- The server sends its copy of account-wide CVars around login, sometimes after
+-- our login pass, and that overwrites what we set. (Found by OneForAll.) So for
+-- a moment after login a value that isn't ours is the server's copy of the
+-- player's setting, not a choice made just now: it becomes the backup, and our
+-- value is set again. Later changes are the player's and are left alone.
+-- The server's copy can also be our own value, when the restore at logout
+-- failed. One we had just put back is then put back again.
+local SETTLE_DELAY = 5
+local lastSettle = false         -- the delay is over: this pass is the last one
+local settleAfterCombat = false
+
+local function SettlePass()
+    local rules = WantedRules()
+    local backup = ns.db.pinBackup or {}
+    local wanted = {}
+    if ns.db.pinKey then
+        for _, r in ipairs(rules) do wanted[r.cvar] = true end
+    end
+    for cvar, b in pairs(justRestored or {}) do
+        if not backup[cvar] and Same(ReadCVar(cvar), b.set)
+            and (wanted[cvar] or not Same(WriteCVar(cvar, b.old), b.old)) then
+            backup[cvar] = b  -- wanted again, or refused: keep the original
+        end
+    end
+    if ns.db.pinKey then
+        for _, r in ipairs(rules) do
+            local b = backup[r.cvar]
+            if not (b and Same(ReadCVar(r.cvar), b.set)) then Hold(r, backup) end
+        end
+    end
+    ns.db.pinBackup = next(backup) and backup or nil
+    if lastSettle then justRestored = nil end
+end
+
+local function Settle()
+    if not ns.db then return end
+    ns.UpdatePinning()
+    if InCombatLockdown() then
+        settleAfterCombat = true
+        waiter:RegisterEvent("PLAYER_REGEN_ENABLED")
+        return
+    end
+    settleAfterCombat = false
+    Guarded(SettlePass)
 end
 
 -- PLAYER_LOGOUT (also fired by /reload) puts the player's values back before
 -- the game saves its settings, so quitting mid-scan and then disabling the
--- addon can't leave them changed. The login pass is the fallback for a crash.
+-- addon can't leave them changed. The login pass retries a restore that failed
+-- then (logging out in combat). A crash is not fully covered: saved variables
+-- are only written at logout, so the backup is lost with it, and if the game
+-- had already saved our values they then look like the player's own.
 waiter:RegisterEvent("PLAYER_LOGIN")
 waiter:RegisterEvent("PLAYER_LOGOUT")
+waiter:RegisterEvent("VARIABLES_LOADED")
 waiter:SetScript("OnEvent", function(self, event)
     if event == "PLAYER_LOGOUT" then
+        loggingOut = true
         if ns.db.pinBackup or ns.db.pinKey then Restore() end
         return
     end
     if event == "PLAYER_REGEN_ENABLED" then
         self:UnregisterEvent("PLAYER_REGEN_ENABLED")
+        if settleAfterCombat then return Settle() end
+    elseif event == "VARIABLES_LOADED" then
+        return Settle()
+    elseif event == "PLAYER_LOGIN" then
+        C_Timer.After(SETTLE_DELAY, function()
+            lastSettle = true
+            Settle()
+        end)
     end
     ns.UpdatePinning()
 end)

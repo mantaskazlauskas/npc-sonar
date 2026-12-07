@@ -82,6 +82,11 @@ doesn't brighten its icon (ADD blending).
 Rectangle edges don't overlap at the corners, since ADD blending would
 make the corners brighter.
 
+`Ripple:PlayAround(size, color)` draws the round rings at a size of its own,
+whatever `rippleMode` says. World objects use it
+([world-objects.md](world-objects.md)); speed, ring count and brightness are
+shared.
+
 ## Restrictions (Midnight instances)
 
 Checked against the 12.1 API export and how EllesmereUI and MRT behave in

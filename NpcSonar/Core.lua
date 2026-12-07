@@ -62,6 +62,61 @@ function ns.RegisterTab(def)
     ns.windowTabs[#ns.windowTabs + 1] = def
 end
 
+-- Slash commands a module adds: fn(rest) runs for "/npcsonar <name> <rest>".
+-- Looked up before the name scan, so a registered word can't be an NPC name.
+local moduleCommands = {}
+function ns.RegisterCommand(name, fn)
+    moduleCommands[name] = fn
+end
+
+-- Lines a module adds to /npcsonar debug: fn() prints them.
+local debugPrinters = {}
+function ns.RegisterDebug(fn)
+    debugPrinters[#debugPrinters + 1] = fn
+end
+
+-- Effects that can mark a world object (Objects.lua), in the order offered:
+--   { id = "arrow", label = "Bouncing arrow", new = function(owner) ... end }
+-- new returns an object with :PlayAround(size, color) and :Stop(), drawing
+-- around the middle of `owner`.
+ns.effectStyles = {}
+function ns.RegisterEffectStyle(def)
+    ns.effectStyles[#ns.effectStyles + 1] = def
+end
+
+-- A hidden frame that calls anim:Update(elapsed) every frame while shown. It is
+-- a child of `owner`, so it rests while that is hidden.
+-- A frame that starts refusing us mid-animation (a plate torn down or
+-- restricted under us) must not throw once per frame: the first error stops
+-- the animation, and the next play starts it fresh. It is still reported, once
+-- per animation, so a real bug doesn't fail silently.
+function ns.NewDriver(owner, anim)
+    local driver = CreateFrame("Frame", nil, owner)
+    driver:Hide()
+    local reported = false
+    driver:SetScript("OnUpdate", function(_, elapsed)
+        local ok, err = pcall(anim.Update, anim, elapsed)
+        if ok then return end
+        anim:Stop()
+        if not reported then
+            reported = true
+            geterrorhandler()(err)
+        end
+    end)
+    return driver
+end
+
+-- Moves a setting one step along its list, stopping at the ends rather than
+-- wrapping, so a click past the largest value doesn't jump to the smallest.
+function ns.StepSetting(key, values, delta)
+    local at = 1
+    for i, v in ipairs(values) do
+        if v == ns.db[key] then at = i end
+    end
+    ns.db[key] = values[math.max(1, math.min(#values, at + delta))]
+    ns.Refresh()
+end
+
 ns.ICON_NAMES = { "Star", "Circle", "Diamond", "Triangle", "Moon", "Square", "Cross", "Skull" }
 
 -- Name tags that pick a marker per name, as in chat: "Grimtooth {skull}".
@@ -137,6 +192,16 @@ end
 
 ns.Clean = Clean
 
+-- True when the unit is a world object (ore, herb, chest, ...), not a creature.
+-- The client gives the soft-interact object a nameplate and a unit token, so
+-- objects turn up among the plates. The GUID covers clients without
+-- UnitIsGameObject. An unreadable answer counts as a creature.
+function ns.IsGameObject(unit)
+    if UnitIsGameObject then return Clean(UnitIsGameObject(unit)) == true end
+    local guid = Clean(UnitGUID(unit))
+    return type(guid) == "string" and guid:find("^GameObject%-") ~= nil
+end
+
 -- Target first so the status names the unit you are looking at.
 local UNITS = { "target", "mouseover", "focus" }
 local PLATE_UNITS = {}
@@ -168,6 +233,9 @@ end
 
 -- Other files replace these; the stubs keep Core usable if one fails to load.
 function ns.SetStatus(_) end
+function ns.UpdatePinning() end
+function ns.RegisterCVarOption(_) end
+function ns.ReadCVar(_name) return nil end
 function ns.Refresh() end
 function ns.UpdateMarkButton() end
 function ns.UpdateIndicator() end
@@ -404,11 +472,21 @@ function ns.ColorFor(want)
 end
 
 -- Provided by Effects.lua: returns a ripple object for an overlay frame, with
--- :PlayOnPlate(plate, color) and :Stop(). Without that module, plates get the
+-- :PlayOnPlate(plate, color), which returns whether it plays,
+-- :PlayAround(size, color) and :Stop(). Without that module, plates get the
 -- marker and no ripple.
 function ns.NewRipple(_overlay) return nil end
 
 local overlays = {}
+
+-- Whether the scan's own ripple is playing on this plate, so another module
+-- doesn't draw a second one. False for a plate with only a marker (ripple
+-- off, or tagged). A Lua flag, not IsShown: getters on frames in the nameplate
+-- tree can answer with secrets.
+function ns.IsPlateRippling(plate)
+    local o = overlays[plate]
+    return o ~= nil and o.rippling == true
+end
 
 -- `want` is the wanted entry the unit matched: it picks the marker, and a
 -- name with its own {tag} gets rings in that marker's colour so several
@@ -451,11 +529,12 @@ local function ShowOverlay(unit, want, tapped)
     o.tex:SetDesaturated(tapped)
     o:SetAlpha(tapped and TAPPED_ALPHA or 1)
     o:Show()
+    o.rippling = false
     if o.ripple then
         if tapped then
             o.ripple:Stop()
         else
-            o.ripple:PlayOnPlate(plate, ns.ColorFor(want))
+            o.rippling = o.ripple:PlayOnPlate(plate, ns.ColorFor(want))
         end
     end
     o.used = true
@@ -463,7 +542,10 @@ end
 
 local function HideOverlays(onlyUnused)
     for _, o in pairs(overlays) do
-        if not (onlyUnused and o.used) then o:Hide() end
+        if not (onlyUnused and o.used) then
+            o:Hide()
+            o.rippling = false
+        end
         o.used = false
     end
 end
@@ -496,8 +578,10 @@ end
 -- Quests the automatic mode added get a chat line only, with no raid
 -- warning, sound or cooldown, so a full quest log doesn't keep alerting.
 local alertedQuest = {}
-local function AlertQuest(name, want)
-    if ns.LearnQuestName(name, want) then ns.UpdateMarkButton() end
+local function AlertQuest(unit, name, want)
+    -- Objects are left out of the macro: they can't be targeted, and would push
+    -- NPC names out of its few slots.
+    if not ns.IsGameObject(unit) and ns.LearnQuestName(name, want) then ns.UpdateMarkButton() end
     if alertedQuest[want] then return end
     local id = tonumber(want:match("%d+"))
     if not ns.IsPickedQuest(id) then
@@ -518,7 +602,7 @@ function ns.ForgetQuestAlert(want)
 end
 
 local function Alert(unit, name, want)
-    if ns.IsQuestWant(want) then return AlertQuest(name, want) end
+    if ns.IsQuestWant(want) then return AlertQuest(unit, name, want) end
     local guid = Clean(UnitGUID(unit))
     if guid and alerted[guid] then return end
     if not ns.Announce(("Found %s %s"):format(ns.IconString(ns.IconFor(want)), name),
@@ -590,7 +674,7 @@ local lastPicksKey = ""
 
 local function Scan()
     if not ns.scanning then return end
-    local firstName, firstWant, sawHidden, tappedName, tappedWant
+    local firstName, firstWant, firstIsObject, sawHidden, tappedName, tappedWant
     local picks = {}
 
     for _, unit in ipairs(UNITS) do
@@ -598,9 +682,10 @@ local function Scan()
         local name, want = Match(unit)
         if name then
             local tapped = SkipTapped(unit)
+            local isObject = ns.IsGameObject(unit)
             if PLATE_UNITS[unit] then
                 ShowOverlay(unit, want, tapped)
-                if ns.db.skipTapped then
+                if ns.db.skipTapped and not isObject then
                     PickPlate(picks, unit, want, tapped)
                     PickPlate(picks, unit, name:lower(), tapped)
                 end
@@ -608,10 +693,14 @@ local function Scan()
             if tapped then
                 if not tappedName then tappedName, tappedWant = name, want end
             else
-                if not firstName then firstName, firstWant = name, want end
+                -- An NPC takes the status line over an object, since the
+                -- badge can act on it.
+                if not firstName or (firstIsObject and not isObject) then
+                    firstName, firstWant, firstIsObject = name, want, isObject
+                end
                 -- Level and model info is kept for named rares; quest packs
                 -- would only fill the saved variables.
-                if not ns.IsQuestWant(want) then ns.NoteUnit(unit) end
+                if not isObject and not ns.IsQuestWant(want) then ns.NoteUnit(unit) end
                 Alert(unit, name, want)
             end
         elseif want then
@@ -631,13 +720,16 @@ local function Scan()
     ns.QuestPassDone()
     ns.RadarTick()
 
-    local found = firstName ~= nil
+    -- The badge lights up only for something a click can target.
+    local found = firstName ~= nil and not firstIsObject
     if found ~= ns.found then
         ns.found = found
         ns.UpdateIndicator()
     end
 
-    if firstName then
+    if firstIsObject then
+        ns.SetStatus(("|cff00ff00Found:|r %s %s"):format(ns.IconString(ns.IconFor(firstWant)), firstName))
+    elseif firstName then
         ns.SetStatus(("|cff00ff00Found:|r %s %s\n%s to target it and set a raid marker.")
             :format(ns.IconString(ns.IconFor(firstWant)), firstName, ns.ClickHint()))
     elseif tappedName then
@@ -698,6 +790,7 @@ function ns.Debug()
     end
     if not any then ns.Print("No target, mouseover or relevant nameplates. Target the NPC and run it again.") end
     if Clean(UnitExists("target")) and not Clean(UnitIsPlayer("target")) then ns.QuestDebug("target") end
+    for _, fn in ipairs(debugPrinters) do fn() end
 end
 
 -- Enemy plates are the player's call (V toggles them), so they only get a
@@ -890,7 +983,9 @@ SlashCmdList.NPCSONAR = function(msg)
         ns.Print(("Usage: /npcsonar %s <list name>"):format(verb))
         return
     end
-    if verb == "save" then
+    if verb and moduleCommands[verb] then
+        moduleCommands[verb](rest)
+    elseif verb == "save" then
         ns.SaveList(rest)
     elseif verb == "load" then
         ns.LoadList(rest)

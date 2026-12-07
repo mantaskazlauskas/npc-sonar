@@ -16,6 +16,7 @@ ignore:
   - CURSEFORGE.md
   - DEVELOPMENT.md
   - docs
+  - tests
   - assets
   - deploy.py
   - release.py

@@ -31,6 +31,41 @@ uses for its own height while that tab is shown. `refresh` runs from
 `ns.Refresh()` (after any setting change). Start/Stop stay under every tab.
 With no registered tabs, the tab bar is left out.
 
+## Commands and debug: `ns.RegisterCommand(name, fn)`, `ns.RegisterDebug(fn)`
+
+`fn(rest)` runs for `/npcsonar <name> <rest>`. Registered words are checked
+before anything else, so they can't be the first word of a scanned name.
+`RegisterDebug` adds lines to `/npcsonar debug`. Core's older commands are
+still an if-chain in `Core.lua`; new ones should register.
+
+## Game settings: `ns.RegisterCVarOption(def)`
+
+`Pin.lua` is the only file that writes CVars. It saves the player's values
+(`NpcSonarDB.pinBackup`), puts them back, and waits out combat.
+
+```lua
+ns.RegisterCVarOption({
+    option = "objects",   -- the saved setting that turns it on
+    always = true,        -- hold while the setting is on; without it, only during a scan
+    sets = { { { cvar = "SoftTargetInteract", value = "3", min = 3 }, ... } },
+})
+```
+
+The first set whose first CVar exists is used. A CVar already between `min` and
+`max` (either may be left out) is left alone. An optional `active` function can
+hold the option back for now. Call `ns.UpdatePinning()` after changing the
+setting or what `active` answers. Read CVars with `ns.ReadCVar`.
+
+The server sends its copy of account-wide CVars around login and can overwrite
+ours, so `Pin.lua` sets them again on `VARIABLES_LOADED` and 5 s after login.
+
+## Object effects: `ns.RegisterEffectStyle(def)`
+
+`{ id, label, new = function(owner) ... end }`. `new` returns an object with
+`:PlayAround(size, color)` and `:Stop()`. The Objects tab offers whatever is
+registered. Animate with `ns.NewDriver(owner, anim)`, which calls
+`anim:Update(elapsed)` and stops it on its first error.
+
 ## Stubs
 
 Where Core calls into a module, Core defines a do-nothing default first and

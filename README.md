@@ -71,6 +71,9 @@ alerts you. It's meant for quests where the mob you need patrols.
   - **Marker size** (50%–200%) and **Marker height**, which moves the marker down (to −20 px) or up (to +60 px) from its default spot just above the nameplate, for example to clear buffs and debuffs shown there.
   - **Reset ripple to defaults** puts the ripple settings back. Marked plates pick up every change within a moment.
 
+- **Objects tab**: **Mark objects you can use** puts an effect on ore,
+  herbs, chests, quest objects and other things you can click (off by default; also `/npcsonar objects on|off`). See [World objects](#world-objects).
+
 ## Marking
 
 Addons aren't allowed to place raid markers on their own. Calling
@@ -177,6 +180,34 @@ quests the game places on your current map, without clicking each one.
   **Auto-scanning**) to pick it and get the full alert.
 - The badge holds up to 8 learned names. Picked quests' names push out
   automatic ones when it is full.
+
+## World objects
+
+With **Mark objects you can use** on (Objects tab), an effect marks the object
+the game's Interact key would use. No scan is needed.
+
+- The game points out one object at a time, and only near you, so this doesn't
+  show every ore vein in the area.
+- **Effect** picks one of ten: sonar ripple, bouncing arrow, falling chevrons,
+  sniper scope, target lock, radar sweep, light beam, sparkles, pulsing glow or
+  orbiting lights. The tab shows a live preview. The arrow, chevrons, scope and
+  target lock are the easiest to see on snow and sand.
+- Quest objects are yellow, ore orange, herbs green, chests and other loot
+  purple, and anything else sonar blue. **Colour by kind of object** off
+  makes them all blue.
+- **Height** moves the effect up or down. The game floats its marker higher
+  above some objects (books, for example) than others, so stand next to one and
+  step until it fits.
+- **Size** is on the Objects tab. Speed and brightness are shared with the
+  Effects tab.
+- While on, it changes the game's soft-targeting settings: the Interact key
+  works, and picks things up to 30 yd away in any direction, where the object
+  allows it. Yours are put back when you turn it off and at logout.
+- It pauses in combat, and doesn't work while a controller is connected.
+- Don't use it together with OneForAll's "Sparkle on herbs & ore": both change
+  the same game setting.
+- Wrong colour or no effect? Stand next to the object and include
+  `/npcsonar debug` in the report.
 
 ## Install
 

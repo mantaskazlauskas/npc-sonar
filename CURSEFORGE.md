@@ -11,6 +11,7 @@
 - **Finds a quest's NPCs for you.** Open a quest in your quest log and click **Scan for NPCs**. No names to type: NPC Sonar marks the NPCs that quest still needs, drops the ones you're done with as objectives complete, and stops when the quest is finished. Hover the badge to see which NPCs it's tracking. Or let it scan for every quest in your log, or just the ones in your current zone, on its own.
 - **Finds NPCs by name.** Enter a name, and click **+ Add NPC** for each extra one (up to 8). Turn on partial matching and `ashar` will find "Shade of Ashar". Or target the NPC once and click **Target** to add its name.
 - **Marks them on your screen.** Every matching NPC gets your chosen raid icon (skull, cross, moon and so on) floating over its nameplate, with sonar rings pinging out from its health bar. Only you see it, and it updates live as mobs come and go. The Effects tab, with a live preview, lets you put the rings around the health bar or the marker (or turn them off), change their size, speed, count, brightness and thickness, and resize the marker or move it up or down, so it clears buffs and debuffs shown above the nameplate.
+- **Points out things you can use.** Turn it on in the Objects tab and NPC Sonar also marks ore, herbs, chests, quest objects and other clickable things as you get close, coloured by kind. Pick from ten effects with a live preview: sonar ripple, bouncing arrow, falling chevrons, sniper scope, target lock, radar sweep, light beam, sparkles, pulsing glow or orbiting lights. The game points out one object at a time. Off by default, because it changes what the Interact key picks; your settings are put back when you turn it off. Doesn't work with a controller connected.
 - **A marker and sound per NPC.** Every NPC row has its own marker and alert sound button, so the skull rare and the star rare look and sound different, with matching ring colours and raid markers. Leave them on Default to use the shared choice.
 - **Spots rares from far away.** Rares and other special NPCs show on your minimap long before they get a nameplate. When one matches, you're alerted, an arrow on screen points at it with the distance and a small model of the NPC with its name and level, and a map waypoint is dropped on it. Made for Retail; on Classic it works only where the game shows such icons on the minimap.
 - **Alerts you.** When a match appears, you get a chat message, an on-screen raid-warning message, a sound and a flashing taskbar icon if the game is in the background, once per NPC per scan. Pick the sound from the game's own alert sounds, or turn it off.
@@ -54,6 +55,7 @@ Don't want to click each quest? Set **Scan for quest NPCs automatically** in the
 | `/npcsonar quest <questID>` | Start or stop scanning for a quest's NPCs |
 | `/npcsonar quest clear` | Stop scanning for every quest you picked |
 | `/npcsonar quests off` / `zone` / `all` | Scan for quest NPCs automatically: off, quests in this zone, or every quest in your log |
+| `/npcsonar objects on` / `off` | Mark ore, herbs, chests and other objects |
 | `/npcsonar minimap` | Hide or show the minimap button |
 | `/npcsonar badge` | Hide or show the sonar badge |
 | `/npcsonar save <list>` / `load <list>` / `delete <list>` | Save, load or delete a list of names |
@@ -96,5 +98,5 @@ I used AI (Claude Opus 5.5 through Claude Code) throughout the normal developmen
 - **Documentation:** the README, this page and the commit messages were written with AI and edited by me.
 - **Ideas and design:** the idea and all the features are mine. I decided what the addon does and how it should behave.
 - **Testing:** I tested everything myself, in game.
-- **Art:** the sonar badge, the addon logo, the ripple animation and a couple of small icons were made with AI help. They're drawn by small Python scripts from simple shapes like circles and lines. No AI image generator was used, and no one else's art is included.
+- **Art:** the sonar badge, the addon logo, the ripple animation, the object effects and a couple of small icons were made with AI help. They're drawn by small Python scripts from simple shapes like circles and lines. No AI image generator was used, and no one else's art is included.
 - **Audio:** none. The addon doesn't ship any sound files and only uses the game's built-in sounds.

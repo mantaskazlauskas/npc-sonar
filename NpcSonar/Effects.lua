@@ -7,6 +7,7 @@
 --
 -- Core asks for one ripple per nameplate overlay through ns.NewRipple and
 -- calls :PlayOnPlate / :Stop on it; it knows nothing else about the effect.
+-- Objects.lua does the same with :PlayAround, for world objects.
 -- Removing this file from the .toc leaves plates with their marker and no
 -- ripple, and the window without the Effects tab. The marker size and height
 -- (Core's settings) then keep their saved values but have no control left.
@@ -177,23 +178,7 @@ Ripple.__index = Ripple
 -- everything hides with it.
 function ns.NewRipple(owner)
     local r = setmetatable({ owner = owner, circles = {}, rects = {}, t = 0 }, Ripple)
-    r.driver = CreateFrame("Frame", nil, owner)
-    r.driver:Hide()
-    -- A frame that starts refusing us mid-ripple (a plate torn down or
-    -- restricted under us) must not throw once per frame: the first error
-    -- stops this ripple, and the next Play starts it fresh.
-    -- The error is still reported, once per ripple, so a real bug in Update
-    -- doesn't fail silently.
-    r.driver:SetScript("OnUpdate", function(_, elapsed)
-        local ok, err = pcall(r.Update, r, elapsed)
-        if not ok then
-            r:Stop()
-            if not r.reported then
-                r.reported = true
-                geterrorhandler()(err)
-            end
-        end
-    end)
+    r.driver = ns.NewDriver(owner, r)
     return r
 end
 
@@ -239,14 +224,11 @@ function Ripple:LiftRects()
     for _, ring in ipairs(self.rects) do ring:SetFrameLevel(self.level) end
 end
 
--- Plays around `bar` (a frame) when the mode is "bar" and there is one, else
--- behind the marker. Meant to be called on every scan tick: a ripple already
--- playing the same way carries on, and only its colour is updated.
-function Ripple:Play(bar, color)
-    local mode = ns.db.rippleMode
-    if mode == "off" then return self:Stop() end
-    if mode ~= "bar" then bar = nil end
-    self.color = ns.db.rippleMarkerColor and color or ns.PING_COLOR
+-- Meant to be called on every scan tick: a ripple already playing the same
+-- way carries on, and only its colour and size are updated.
+-- `base` is a round ring's size in px before it grows; nil follows the marker.
+function Ripple:Begin(bar, color, base)
+    self.color, self.base = color, base
     local kind = bar and "rect" or "circle"
     -- Playing state is kept in Lua, not read back from the driver: getters
     -- on frames anchored into the nameplate tree can answer with secrets.
@@ -259,8 +241,28 @@ function Ripple:Play(bar, color)
     end
 end
 
+-- Plays around `bar` (a frame) when the mode is "bar" and there is one, else
+-- behind the marker. Returns whether it plays (false when the mode is "off").
+function Ripple:Play(bar, color)
+    local mode = ns.db.rippleMode
+    if mode == "off" then
+        self:Stop()
+        return false
+    end
+    if mode ~= "bar" then bar = nil end
+    self:Begin(bar, ns.db.rippleMarkerColor and color or ns.PING_COLOR)
+    return true
+end
+
+-- Round rings centred on the owner, `size` px before they grow. For things
+-- with no health bar or marker: the "Ripple around", "Ripple size" and colour
+-- settings are about those, so only speed, ring count and brightness apply.
+function Ripple:PlayAround(size, color)
+    self:Begin(nil, color, size)
+end
+
 function Ripple:PlayOnPlate(plate, color)
-    self:Play(HealthBarOf(plate), color)
+    return self:Play(HealthBarOf(plate), color)
 end
 
 function Ripple:Stop()
@@ -323,8 +325,8 @@ function Ripple:Update(elapsed)
                     -- raises "Can't measure restricted regions" in instances.
                     -- Two anchors rather than CENTER + SetSize, for the same
                     -- displacement reason as the edges above.
-                    local half = ns.OVERLAY_SIZE * (db.markerScale or 1) * db.pingSize
-                        * (CIRCLE_SCALE[1] + (CIRCLE_SCALE[2] - CIRCLE_SCALE[1]) * e) / 2
+                    local base = self.base or ns.OVERLAY_SIZE * (db.markerScale or 1) * db.pingSize
+                    local half = base * (CIRCLE_SCALE[1] + (CIRCLE_SCALE[2] - CIRCLE_SCALE[1]) * e) / 2
                     ring:SetPoint("TOPLEFT", self.owner, "CENTER", -half, half)
                     ring:SetPoint("BOTTOMRIGHT", self.owner, "CENTER", half, -half)
                 end
@@ -349,23 +351,12 @@ local function Offset(v) return ("%+d px"):format(v) end
 local steppers = {}
 local preview, previewBar, previewMarker, previewIcon, colorToggle
 
--- Moves a setting one step along its list, stopping at the ends rather than
--- wrapping, so a click past the largest value doesn't jump to the smallest.
-local function StepSetting(key, values, delta)
-    local at = 1
-    for i, v in ipairs(values) do
-        if v == ns.db[key] then at = i end
-    end
-    ns.db[key] = values[math.max(1, math.min(#values, at + delta))]
-    ns.Refresh()
-end
-
 -- A caption and a < value > stepper at (x, y) on `page`. `needs` returns
 -- false when the setting does nothing right now (greys the arrows out).
 local function Stepper(page, x, y, width, caption, key, values, format, tooltip, needs)
     local cap = S.Caption(page, caption)
     cap:SetPoint("TOPLEFT", x, y)
-    local st = S.Stepper(page, width, function(delta) StepSetting(key, values, delta) end, tooltip)
+    local st = S.Stepper(page, width, function(delta) ns.StepSetting(key, values, delta) end, tooltip)
     st:SetPoint("TOPLEFT", x, y - 14)
     st.key, st.format, st.needs = key, format, needs
     steppers[#steppers + 1] = st
@@ -417,16 +408,18 @@ local function Build(page, width)
         .. "Marker: rings behind the marker icon.\nOff: the marker only.")
     y = y - 40 - 8
 
+    -- Speed, rings and brightness stay usable with the ripple off: the effects
+    -- on world objects use them too.
     Stepper(page, 0, y, half, "Ripple size", "pingSize", SIZES, Percent,
         "How far the rings spread", RippleOn)
     Stepper(page, half + 8, y, half, "Speed", "rippleSpeed", SPEEDS, Percent,
-        "How often the rings ping", RippleOn)
+        "How fast the effect runs, on world objects too")
     y = y - 40 - 8
 
     Stepper(page, 0, y, half, "Rings", "rippleRings", RING_COUNTS, tostring,
-        "Rings in flight at once", RippleOn)
+        "Rings in flight at once, on world objects too")
     Stepper(page, half + 8, y, half, "Brightness", "rippleAlpha", BRIGHTNESS, Percent,
-        "How bright a ring is as it starts", RippleOn)
+        "How bright the effect is, on world objects too")
     y = y - 40 - 8
 
     Stepper(page, 0, y, half, "Line thickness", "rippleThickness", THICKNESSES, Px,
@@ -479,5 +472,7 @@ local function Refresh()
     previewIcon:SetTexture(ns.IconPath(ns.db.icon))
     previewMarker.ripple:Play(previewBar, ns.PING_COLOR)
 end
+
+ns.RegisterEffectStyle({ id = "ripple", label = "Sonar ripple", new = ns.NewRipple })
 
 ns.RegisterTab({ title = "Effects", build = Build, refresh = Refresh })

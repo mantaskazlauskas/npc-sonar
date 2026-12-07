@@ -1,6 +1,6 @@
 ## Interface: 120107, 120105, 120100, 50504, 38002, 20506, 16001, 11509
 ## Title: NPC Sonar
-## Notes: Scans for NPCs by name, shows an icon over their nameplates, and gives you a one-click sonar badge that targets and marks them.
+## Notes: Scans for NPCs by name, shows an icon over their nameplates, and gives you a one-click sonar badge that targets and marks them. Can also mark ore, herbs, chests and quest objects.
 ## Author: mmantas
 ## Version: 1.6.1
 ## SavedVariables: NpcSonarDB
@@ -21,6 +21,10 @@ Libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
 # and Radar read ns.Style at file scope. Effects registers its settings and
 # window tab with Core at file scope, so it needs Core and Style first; it can
 # be removed (plates then get a marker and no ripple, and no Effects tab).
+# EffectStyles adds more effects for world objects; after Effects so the
+# ripple is listed first. Objects (marks ore, herbs, chests, ...) registers a
+# tab, a command and its game settings at file scope, so it comes after Core,
+# Pin and Style; after Effects only to put its tab second. Both can be removed.
 # Bindings.xml is picked up by the client automatically and is not listed.
 Core.lua
 Pin.lua
@@ -29,6 +33,8 @@ Sightings.lua
 Quests.lua
 Style.lua
 Effects.lua
+EffectStyles.lua
+Objects.lua
 UI.lua
 MarkButton.lua
 Radar.lua
