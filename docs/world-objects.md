@@ -53,7 +53,8 @@ With a **controller** connected none of these are held. The game then runs its
 own interact target, and addon-changed settings made its gamepad bar raise
 "action blocked" errors for OneForAll's users.
 
-Don't run this together with OneForAll's "Sparkle on herbs & ore": both switch
+Don't run this together with OneForAll's "Sparkle on herbs & ore" (off by
+default there); one of the two has to be off. Both switch
 `SoftTargetNameplateInteract` on and off.
 
 ## Ring colour
@@ -65,6 +66,9 @@ so a quest herb is yellow. Anything else is blue. `/npcsonar debug` prints what
 came back; add missing cursors to those two tables.
 
 ## Effects
+
+NPCs can have the same effects, chosen separately
+([nameplate-effects.md](nameplate-effects.md)).
 
 `Objects.lua` plays whichever registered effect (`ns.RegisterEffectStyle`,
 [modules.md](modules.md)) the player chose. If a saved one no longer exists,
@@ -92,11 +96,15 @@ others are added as light, which shows poorly on snow and sand.
 
 | Key | Values | Default |
 | --- | --- | --- |
-| `objects` | true/false | false |
+| `markObjects` | true/false | true |
 | `objectScale` | 0.5-3 (of 24 px) | 1.5 |
 | `objectOffset` | -200 to 60 px, up is positive | 0 |
 | `objectColors` | true/false | true |
 | `objectEffect` | an effect id | `"ripple"` |
+
+1.7.0 called the first one `objects`, off by default. Core saves defaults, so
+everyone who ran 1.7.0 has `objects = false`, chosen or not. Hence the new name;
+the old key is no longer read.
 
 ## Height
 
@@ -112,8 +120,12 @@ neither move nor resize it.
 
 ## Decisions
 
-- Off by default: it changes what the Interact key picks, which shouldn't
-  happen to someone who only updated the addon.
+- On by default (8 December 2026; it was off in 1.7.0). While off, the effect
+  chosen on the Objects tab is never seen in the world, and nothing else can show
+  it: without the CVars above there is no plate. The cost is accepted: everyone
+  who updates gets the changed Interact key, also those who had turned it off.
+- It keeps a switch, for players who want their Interact key as it was or use
+  OneForAll's sparkle. Its label says what off means.
 - Independent of the scan, and of **Ripple around: Off**, which is about NPCs.
 - No filter by kind: the kind is a best guess, and a wrong guess should cost a
   colour, not the ripple.
@@ -128,7 +140,8 @@ neither move nor resize it.
 The player's values are backed up in saved variables, which the game writes
 only at logout or `/reload`. If the game crashes after saving our CVar values,
 the backup is gone and they count as the player's own from then on. Whether
-the client saves these CVars before a clean exit hasn't been checked.
+the client saves these CVars before a clean exit hasn't been checked. Since the
+feature is on by default, this can affect most players.
 
 ## Not yet checked in game
 

@@ -45,8 +45,8 @@ still an if-chain in `Core.lua`; new ones should register.
 
 ```lua
 ns.RegisterCVarOption({
-    option = "objects",   -- the saved setting that turns it on
-    always = true,        -- hold while the setting is on; without it, only during a scan
+    option = "markObjects",  -- the saved setting that turns it on
+    always = true,           -- hold while the setting is on; without it, only during a scan
     sets = { { { cvar = "SoftTargetInteract", value = "3", min = 3 }, ... } },
 })
 ```
@@ -59,19 +59,21 @@ setting or what `active` answers. Read CVars with `ns.ReadCVar`.
 The server sends its copy of account-wide CVars around login and can overwrite
 ours, so `Pin.lua` sets them again on `VARIABLES_LOADED` and 5 s after login.
 
-## Object effects: `ns.RegisterEffectStyle(def)`
+## Effects: `ns.RegisterEffectStyle(def)`
 
 `{ id, label, new = function(owner) ... end }`. `new` returns an object with
-`:PlayAround(size, color)` and `:Stop()`. The Objects tab offers whatever is
-registered. Animate with `ns.NewDriver(owner, anim)`, which calls
+`:PlayAround(size, color)` and `:Stop()`. The Effects tab (NPCs) and the
+Objects tab offer whatever is registered. Play one with
+`ns.PlayEffect(holder, id, size, color)`, which falls back to the first effect
+when `id` is gone. Animate with `ns.NewDriver(owner, anim)`, which calls
 `anim:Update(elapsed)` and stops it on its first error.
 
 ## Stubs
 
 Where Core calls into a module, Core defines a do-nothing default first and
 the module replaces it (Core loads first in the `.toc`). Removing the module
-leaves the stub. Example: `ns.NewRipple` returns nil without Effects.lua, and
-plates get their marker with no ripple.
+leaves the stub. Example: `ns.NewPlateEffect` returns nil without Effects.lua,
+and plates get their marker with no effect.
 
 Known gap: the marker size and height are Core's settings, but their controls
 are on the Effects tab, so without Effects.lua they keep their saved values

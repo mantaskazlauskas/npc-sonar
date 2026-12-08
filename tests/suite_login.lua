@@ -2,7 +2,7 @@
 -- Starts with a backup left by a logout whose restore was refused, and the
 -- objects option off, so the login pass has to put the value back.
 local ns = ...
-NpcSonarDB = { objects = false, pinBackup = { SoftTargetInteract = { old = "0", set = "3" } } }
+NpcSonarDB = { markObjects = false, pinBackup = { SoftTargetInteract = { old = "0", set = "3" } } }
 cvars.SoftTargetInteract = "3"
 Fire("ADDON_LOADED", "NpcSonar")
 Fire("VARIABLES_LOADED")

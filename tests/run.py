@@ -24,6 +24,7 @@ ADDON = HERE.parent / "NpcSonar"
 # scenario -> (suite, files left out of the .toc)
 SCENARIOS = {
     "objects": ("suite_objects.lua", set()),
+    "npc effects": ("suite_npc_effects.lua", set()),
     "login": ("suite_login.lua", set()),
     "without Objects.lua": ("suite_removed.lua", {"Objects.lua"}),
     "without Effects.lua": ("suite_removed.lua", {"Effects.lua"}),

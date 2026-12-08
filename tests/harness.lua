@@ -32,7 +32,7 @@ local methods = {}
 local function noop() end
 local meta = { __index = function(_, k)
     if methods[k] then return methods[k] end
-    -- Only API-style names: addon fields (f.ripple, f.tex) must stay nil.
+    -- Only API-style names: addon fields (f.fx, f.tex) must stay nil.
     if type(k) == "string" and k:match("^%u") and k ~= "UnitFrame" then return noop end
 end }
 local function New(parent)
@@ -48,7 +48,8 @@ function methods:CreateFontString() return New(self) end
 function methods:GetStringWidth() return 10 end
 function methods:GetWidth() return 10 end
 function methods:GetHeight() return 10 end
-function methods:GetFrameLevel() return 1 end
+function methods:GetFrameLevel() return self.level or 1 end
+function methods:SetFrameLevel(l) self.level = l end
 function methods:GetText() return "" end
 function methods:GetParent() return self.parent end
 function methods:GetChildren() end
@@ -157,14 +158,16 @@ C_Map = {}
 
 function NewPlate() return New() end
 
--- The ripple playing on a plate: its colour, the ripple, and how many play.
+-- The effect playing on a plate: its colour, the effect, and how many play.
 function RingOn(plate)
     local found, n = nil, 0
     for _, f in ipairs(frames) do
         if f.parent == plate and f.shown then
-            -- The scan's overlay has one ripple; Objects.lua's holder keeps
-            -- every effect it has played.
-            for _, fx in pairs(f.effects or { f.ripple }) do
+            -- Objects.lua's holder keeps every effect it has played. The scan's
+            -- overlay has a ripple, and a holder like that for the others.
+            local all = { f.fx and f.fx.ripple }
+            for _, fx in pairs(f.effects or f.fx and f.fx.holder.effects or {}) do all[#all + 1] = fx end
+            for _, fx in ipairs(all) do
                 if fx.playing then found, n = found or fx, n + 1 end
             end
         end

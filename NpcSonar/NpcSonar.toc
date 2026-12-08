@@ -20,8 +20,8 @@ Libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
 # loaded. Style before the files that build widgets from it; MarkButton
 # and Radar read ns.Style at file scope. Effects registers its settings and
 # window tab with Core at file scope, so it needs Core and Style first; it can
-# be removed (plates then get a marker and no ripple, and no Effects tab).
-# EffectStyles adds more effects for world objects; after Effects so the
+# be removed (plates then get a marker and no effect, and no Effects tab).
+# EffectStyles adds more effects for NPCs and world objects; after Effects so the
 # ripple is listed first. Objects (marks ore, herbs, chests, ...) registers a
 # tab, a command and its game settings at file scope, so it comes after Core,
 # Pin and Style; after Effects only to put its tab second. Both can be removed.

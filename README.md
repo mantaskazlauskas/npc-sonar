@@ -64,15 +64,16 @@ alerts you. It's meant for quests where the mob you need patrols.
   sessions. **Waypoint**, **Share** (group chat, or guild when solo) and
   **Log** act on them; also `/npcsonar waypoint|share|log`.
 - **Default sound** picks the sound for NPCs whose sound is Default. Use the arrows to step through the game's alert sounds (each one plays as you pick it), click the name to hear it again, or choose **None**. Only sounds your client has are listed.
-- **Effects tab** (next to **Scan** at the top of the window) sets up the sonar ripple and the marker, with a live preview:
-  - **Ripple around**: **Health bar** (rings spread out from the nameplate's health bar; this works with Blizzard's nameplates and with EllesmereUI, Plater, ElvUI and Kui nameplates; plates where no health bar is found, such as name-only friendly plates, get rings around the marker instead), **Marker** (rings behind the marker icon) or **Off**.
-  - **Ripple size** (50%–250%), **Speed** (50%–200%), **Rings** in flight at once (1–4), **Brightness** (30%–100%) and **Line thickness** of the health-bar rings (1–4 px).
-  - **Colour rings by the NPC's own marker**: names with their own `{tag}` ripple in that marker's colour; off, every ripple is sonar blue.
+- **Effects tab** (next to **Scan** at the top of the window) sets up the effect on matching NPCs and the marker, with a live preview:
+  - **Effect on NPCs**: the sonar ripple (default), or any of the other effects [world objects](#world-objects) can have, such as the sniper scope or the target lock. Those sit on the NPC, below its nameplate; **Effect height** moves them up or down, since the game floats nameplates higher above some NPCs than others.
+  - **Ripple around** (sonar ripple only): **Health bar** (rings spread out from the nameplate's health bar; this works with Blizzard's nameplates and with EllesmereUI, Plater, ElvUI and Kui nameplates; plates where no health bar is found, such as name-only friendly plates, get rings around the marker instead), **Marker** (rings behind the marker icon) or **Off**.
+  - **Effect size** (50%–250%), **Speed** (50%–200%), **Rings** in flight at once (1–4), **Brightness** (30%–100%) and **Line thickness** of the health-bar rings (1–4 px).
+  - **Colour effect by the NPC's own marker**: names with their own `{tag}` get the effect in that marker's colour; off, every effect is sonar blue.
   - **Marker size** (50%–200%) and **Marker height**, which moves the marker down (to −20 px) or up (to +60 px) from its default spot just above the nameplate, for example to clear buffs and debuffs shown there.
-  - **Reset ripple to defaults** puts the ripple settings back. Marked plates pick up every change within a moment.
+  - **Reset effect to defaults** puts the effect settings back. Marked plates pick up every change within a moment.
 
-- **Objects tab**: **Mark objects you can use** puts an effect on ore,
-  herbs, chests, quest objects and other things you can click (off by default; also `/npcsonar objects on|off`). See [World objects](#world-objects).
+- **Objects tab**: **Mark interactables (off: none are marked)** puts an effect on ore,
+  herbs, chests, quest objects and other things you can click (on by default; also `/npcsonar objects on|off`). See [World objects](#world-objects).
 
 ## Marking
 
@@ -183,8 +184,9 @@ quests the game places on your current map, without clicking each one.
 
 ## World objects
 
-With **Mark objects you can use** on (Objects tab), an effect marks the object
-the game's Interact key would use. No scan is needed.
+An effect marks the object the game's Interact key would use. No scan is needed.
+It is on by default; turn it off with **Mark interactables** on the Objects tab,
+and no objects are marked this way.
 
 - The game points out one object at a time, and only near you, so this doesn't
   show every ore vein in the area.
@@ -205,7 +207,7 @@ the game's Interact key would use. No scan is needed.
   allows it. Yours are put back when you turn it off and at logout.
 - It pauses in combat, and doesn't work while a controller is connected.
 - Don't use it together with OneForAll's "Sparkle on herbs & ore": both change
-  the same game setting.
+  the same game setting, so turn one of them off.
 - Wrong colour or no effect? Stand next to the object and include
   `/npcsonar debug` in the report.
 

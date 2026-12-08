@@ -24,13 +24,14 @@ local SCALES = { 0.5, 0.75, 1, 1.5, 2, 3 }
 local OFFSETS = {}  -- px up (+) or down (-) from the default spot
 for v = -200, 60, 10 do OFFSETS[#OFFSETS + 1] = v end
 
--- Off by default: turning it on changes what the Interact key picks (range
--- and angle), which shouldn't happen to someone who only updated the addon.
-ns.RegisterSetting("objects", false, { true, false })
+-- On by default: while it is off no object has a plate, so the effect chosen on
+-- the tab would never be seen. Not named `objects`, as in 1.7.0: that one was off
+-- by default and saved as off for everyone who never touched it.
+ns.RegisterSetting("markObjects", true, { true, false })
 ns.RegisterSetting("objectScale", 1.5, SCALES)
 ns.RegisterSetting("objectOffset", 0, OFFSETS)
 ns.RegisterSetting("objectColors", true, { true, false })
--- An effect's id. Not checked at load: StyleNow falls back when it is gone.
+-- An effect's id. Not checked at load: ns.EffectStyle falls back when it is gone.
 ns.RegisterSetting("objectEffect", "ripple")
 
 -- With a controller connected the game runs its own interact target, and
@@ -47,7 +48,7 @@ end
 -- Account-wide game settings, with the same names and meanings on every client
 -- the .toc lists (SoftTargetInteractOnlyInRange only on Retail and Forever).
 ns.RegisterCVarOption({
-    option = "objects",
+    option = "markObjects",
     always = true,
     active = function() return not PadConnected() end,
     sets = {
@@ -70,7 +71,7 @@ ns.RegisterCVarOption({
 -- where it couldn't be taken back.
 local gateOpen = false
 ns.RegisterCVarOption({
-    option = "objects",
+    option = "markObjects",
     always = true,
     active = function() return gateOpen and not PadConnected() end,
     sets = { { { cvar = "SoftTargetNameplateInteract", value = "1", min = 1 } } },
@@ -83,7 +84,7 @@ local function SetGate(open)
 end
 
 local function UpdateGate()
-    SetGate(ns.db.objects and not InCombatLockdown() and ns.IsGameObject("softinteract"))
+    SetGate(ns.db.markObjects and not InCombatLockdown() and ns.IsGameObject("softinteract"))
 end
 
 --------------------------------------------------------------------------------
@@ -163,28 +164,8 @@ local BASE_SIZE = 24    -- px at 100%: a ripple ring before it grows
 local DROP      = 45
 local TICK      = 0.3   -- catches what has no event: scan marks, quest progress
 
--- The chosen effect, or the first one when its module is gone.
-local function StyleNow()
-    for _, s in ipairs(ns.effectStyles) do
-        if s.id == ns.db.objectEffect then return s end
-    end
-    return ns.effectStyles[1]
-end
-
--- Plays the chosen effect on `holder`, replacing another one playing there.
--- Effects are made on first use and kept, since frames can't be deleted.
 local function PlayOn(holder, color)
-    local style = StyleNow()
-    if not style then return end
-    holder.effects = holder.effects or {}
-    local fx = holder.effects[style.id]
-    if not fx then
-        fx = style.new(holder)
-        holder.effects[style.id] = fx
-    end
-    if holder.effect and holder.effect ~= fx then holder.effect:Stop() end
-    holder.effect = fx
-    fx:PlayAround(BASE_SIZE * ns.db.objectScale, color)
+    ns.PlayEffect(holder, ns.db.objectEffect, BASE_SIZE * ns.db.objectScale, color)
 end
 
 local holders = {}
@@ -231,7 +212,7 @@ end
 -- after it cover any other object the client shows a plate for.
 local function Update()
     UpdateGate()
-    if ns.db.objects then
+    if ns.db.markObjects then
         ShowOn("softinteract")
         for i = 1, 40 do ShowOn("nameplate" .. i) end
     end
@@ -248,7 +229,7 @@ local events = CreateFrame("Frame")
 local ticker
 
 local function Apply()
-    if ns.db.objects then
+    if ns.db.markObjects then
         events:RegisterEvent("NAME_PLATE_UNIT_ADDED")
         events:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
         -- pcall: registering an event a client doesn't know raises an error.
@@ -282,7 +263,7 @@ events:SetScript("OnEvent", function(self, event)
 end)
 
 local function SetOn(on)
-    ns.db.objects = on
+    ns.db.markObjects = on
     ns.UpdatePinning()
     Apply()
     ns.Refresh()
@@ -300,14 +281,14 @@ ns.RegisterCommand("objects", function(rest)
         ns.Print("Usage: /npcsonar objects [on | off]")
         return
     end
-    local on = rest == "on" or (rest == "" and not ns.db.objects)
+    local on = rest == "on" or (rest == "" and not ns.db.markObjects)
     SetOn(on)
     ns.Print("Marking world objects is " .. (on and "on." or "off."))
 end)
 
 -- The cursor names are what KindOf goes by, so a wrong colour can be reported.
 ns.RegisterDebug(function()
-    ns.Print(("world objects: %s, controller=%s"):format(ns.db.objects and "on" or "off", tostring(PadConnected())))
+    ns.Print(("world objects: %s, controller=%s"):format(ns.db.markObjects and "on" or "off", tostring(PadConnected())))
     for _, name in ipairs({ "SoftTargetInteract", "SoftTargetIconGameObject", "SoftTargetNameplateInteract",
             "SoftTargetInteractRange" }) do
         ns.Print(("  %s = %s"):format(name, tostring(ns.ReadCVar(name))))
@@ -337,14 +318,15 @@ local onToggle, colorToggle, effectStepper, sizeStepper, heightStepper, preview
 
 local function Build(page, width)
     local y = 0
-    onToggle = S.Toggle(page, "Mark objects you can use", SetOn)
+    onToggle = S.Toggle(page, "Mark interactables (off: none are marked)", SetOn)
     onToggle:SetPoint("TOPLEFT", 0, y)
     S.Tooltip(onToggle, "Puts an effect on ore, herbs, chests, quest objects and\n"
         .. "other things you can click, when you are close to them. The\n"
         .. "game points out one object at a time. Works without a scan.\n"
         .. "Changes the game's Interact key settings while it is on (it\n"
         .. "picks things further away and beside you) and puts yours back\n"
-        .. "when you turn it off. Not while a controller is connected.")
+        .. "when you turn it off. Not while a controller is connected.\n"
+        .. "Off, the effect below only shows in the preview.")
     y = y - 18 - 8
 
     colorToggle = S.Toggle(page, "Colour by kind of object", function(on)
@@ -360,12 +342,10 @@ local function Build(page, width)
     local effectCap = S.Caption(page, "Effect")
     effectCap:SetPoint("TOPLEFT", 0, y)
     effectStepper = S.Stepper(page, width, function(delta)
-        local ids = {}
-        for i, s in ipairs(ns.effectStyles) do ids[i] = s.id end
-        if #ids == 0 then return end
-        ns.StepSetting("objectEffect", ids, delta)
+        ns.StepEffect("objectEffect", delta)
         Update()
-    end, "What marks the object. Speed and brightness are on the Effects\n"
+    end, "What marks the object. NPCs have their own on the Effects tab.\n"
+        .. "Speed and brightness are on the Effects\n"
         .. "tab, and so is the number of rings for the sonar ripple.")
     effectStepper:SetPoint("TOPLEFT", 0, y - 14)
     y = y - 40 - 8
@@ -408,11 +388,11 @@ local function Build(page, width)
 end
 
 local function Refresh()
-    onToggle:SetChecked(ns.db.objects)
+    onToggle:SetChecked(ns.db.markObjects)
     colorToggle:SetChecked(ns.db.objectColors)
     sizeStepper.label:SetText(("%d%%"):format(ns.db.objectScale * 100))
     heightStepper.label:SetText(("%+d px"):format(ns.db.objectOffset))
-    local style = StyleNow()
+    local style = ns.EffectStyle(ns.db.objectEffect)
     effectStepper.label:SetText(style and style.label or "None")
     PlayOn(preview, ns.db.objectColors and COLORS.ore or ns.PING_COLOR)
 end

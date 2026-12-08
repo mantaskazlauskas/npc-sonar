@@ -75,13 +75,47 @@ function ns.RegisterDebug(fn)
     debugPrinters[#debugPrinters + 1] = fn
 end
 
--- Effects that can mark a world object (Objects.lua), in the order offered:
+-- Effects that can mark an NPC (Effects.lua) or a world object (Objects.lua), in
+-- the order offered:
 --   { id = "arrow", label = "Bouncing arrow", new = function(owner) ... end }
 -- new returns an object with :PlayAround(size, color) and :Stop(), drawing
 -- around the middle of `owner`.
 ns.effectStyles = {}
 function ns.RegisterEffectStyle(def)
     ns.effectStyles[#ns.effectStyles + 1] = def
+end
+
+-- The effect with this id, or the first one when its module is gone. Nil when
+-- there are none.
+function ns.EffectStyle(id)
+    for _, s in ipairs(ns.effectStyles) do
+        if s.id == id then return s end
+    end
+    return ns.effectStyles[1]
+end
+
+-- Moves the setting `key`, an effect's id, one effect along.
+function ns.StepEffect(key, delta)
+    local ids = {}
+    for i, s in ipairs(ns.effectStyles) do ids[i] = s.id end
+    if #ids > 0 then ns.StepSetting(key, ids, delta) end
+end
+
+-- Plays the effect `id` around the middle of `holder`, replacing another one
+-- playing there (holder.effect; call its :Stop() to end it). Effects are made
+-- on first use and kept, since frames can't be deleted.
+function ns.PlayEffect(holder, id, size, color)
+    local style = ns.EffectStyle(id)
+    if not style then return end
+    holder.effects = holder.effects or {}
+    local fx = holder.effects[style.id]
+    if not fx then
+        fx = style.new(holder)
+        holder.effects[style.id] = fx
+    end
+    if holder.effect and holder.effect ~= fx then holder.effect:Stop() end
+    holder.effect = fx
+    fx:PlayAround(size, color)
 end
 
 -- A hidden frame that calls anim:Update(elapsed) every frame while shown. It is
@@ -455,8 +489,8 @@ end
 --------------------------------------------------------------------------------
 -- Nameplate overlays. One per plate frame, reused as plates are recycled; the
 -- overlay is a child of the plate so it moves, scales and hides with it. It
--- shows the marker icon; the sonar ripple around it (or around the plate's
--- health bar) is drawn by the Effects module through ns.NewRipple.
+-- shows the marker icon; the sonar ripple, or another effect the player chose,
+-- is drawn by the Effects module through ns.NewPlateEffect.
 
 local MARKER_GAP = 2                       -- px between plate top and marker at height 0
 ns.MARKER_GAP = MARKER_GAP                 -- for the Effects tab's preview
@@ -471,15 +505,14 @@ function ns.ColorFor(want)
     return ICON_COLORS[wantedIcon[want]] or ns.PING_COLOR
 end
 
--- Provided by Effects.lua: returns a ripple object for an overlay frame, with
--- :PlayOnPlate(plate, color), which returns whether it plays,
--- :PlayAround(size, color) and :Stop(). Without that module, plates get the
--- marker and no ripple.
-function ns.NewRipple(_overlay) return nil end
+-- Provided by Effects.lua: returns the effect object for an overlay frame, with
+-- :PlayOnPlate(plate, color), which returns whether it plays, and :Stop().
+-- Without that module, plates get the marker and no effect.
+function ns.NewPlateEffect(_overlay) return nil end
 
 local overlays = {}
 
--- Whether the scan's own ripple is playing on this plate, so another module
+-- Whether the scan's own effect is playing on this plate, so another module
 -- doesn't draw a second one. False for a plate with only a marker (ripple
 -- off, or tagged). A Lua flag, not IsShown: getters on frames in the nameplate
 -- tree can answer with secrets.
@@ -507,7 +540,7 @@ local function ShowOverlay(unit, want, tapped)
         if not created then return end
         o.tex = o:CreateTexture(nil, "OVERLAY")
         o.tex:SetAllPoints()
-        o.ripple = ns.NewRipple(o)
+        o.fx = ns.NewPlateEffect(o)
         overlays[plate] = o
     end
     -- Size and height are set on every show so a change in the window is
@@ -530,11 +563,11 @@ local function ShowOverlay(unit, want, tapped)
     o:SetAlpha(tapped and TAPPED_ALPHA or 1)
     o:Show()
     o.rippling = false
-    if o.ripple then
+    if o.fx then
         if tapped then
-            o.ripple:Stop()
+            o.fx:Stop()
         else
-            o.rippling = o.ripple:PlayOnPlate(plate, ns.ColorFor(want))
+            o.rippling = o.fx:PlayOnPlate(plate, ns.ColorFor(want))
         end
     end
     o.used = true

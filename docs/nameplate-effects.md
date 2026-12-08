@@ -1,13 +1,16 @@
-# Nameplate marker and sonar ripple
+# Nameplate marker and effects on NPCs
 
 Every matching NPC's nameplate gets an overlay (Core.lua, `ShowOverlay`): the
-raid-marker icon above the plate and, from Effects.lua, a sonar ripple. The
+raid-marker icon above the plate and, from Effects.lua, the sonar ripple or
+another effect the player chose. The
 overlay is a child of the plate, so it moves, scales and hides with it.
 
 ## Settings (Effects tab)
 
 | Key | Values | Default | Owner |
 | --- | --- | --- | --- |
+| `npcEffect` | an effect id | `"ripple"` | Effects.lua |
+| `npcEffectOffset` | −200–100 px, up is positive; not for the ripple | 0 | Effects.lua |
 | `rippleMode` | `"bar"`, `"marker"`, `"off"` | `"bar"` | Effects.lua |
 | `pingSize` | 0.5–2.5 | 1 | Effects.lua (name kept from when Core owned it) |
 | `rippleSpeed` | 0.5–2 | 1 | Effects.lua |
@@ -18,9 +21,29 @@ overlay is a child of the plate, so it moves, scales and hides with it.
 | `markerScale` | 0.5–2 | 1 | Core.lua |
 | `markerOffset` | −20–60 px | 0 | Core.lua |
 
-The tab shows a live preview running the same ripple code as the plates.
-Plates pick up a change on the next scan tick (0.3 s). **Reset ripple to
+`pingSize`, `rippleSpeed`, `rippleAlpha` and `rippleMarkerColor` apply to every
+effect, despite their names; they are older than the choice. `rippleMode`,
+`rippleRings` and `rippleThickness` are the ripple's only.
+
+The tab shows a live preview running the same code as the plates.
+Plates pick up a change on the next scan tick (0.3 s). **Reset effect to
 defaults** resets the Effects.lua keys only.
+
+## Other effects
+
+`npcEffect` can be any registered effect (the list is in
+[world-objects.md](world-objects.md)). `PlateEffect` in Effects.lua switches
+between the ripple and the others; Core only sees `:PlayOnPlate` and `:Stop`.
+An id that no longer exists falls back to the ripple.
+
+They are 36 px × `pingSize`, centred 70 px below the plate's centre plus
+`npcEffectOffset`, so on the NPC itself. Tall effects (beam, arrow) and large sizes
+still reach the plate, so all are drawn at frame level 0, behind the health bar
+and the marker. The level is set on every play, because the ripple's lift (below)
+raises the overlay and its children. The client floats the plate above the head, so the distance to the
+NPC's middle depends on its size and the camera, and addons can't measure it.
+One height can't fit every NPC. The 70 px and the
+layering haven't been checked in game.
 
 ## Where the ripple goes
 
@@ -116,6 +139,13 @@ works, but:
   runs under `pcall`, stopping the ripple on its first error (reported once).
 
 ## Decisions
+
+- The ripple stays the default, so an update doesn't change what players see.
+- NPCs and world objects each have their own effect, height and size. Speed and
+  brightness are shared.
+- There is no separate "none": the ripple with `rippleMode` off is that. The mode
+  doesn't apply to other effects, or picking one with the ripple off would show
+  nothing.
 
 - Untagged names always ripple in sonar blue (`ns.PING_COLOR`); only names
   with their own `{tag}` use that marker's colour, so several matches stay

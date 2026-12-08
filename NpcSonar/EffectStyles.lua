@@ -1,8 +1,8 @@
 --------------------------------------------------------------------------------
--- NPC Sonar -- more effects that draw attention to a world object
+-- NPC Sonar -- more effects that draw attention to an NPC or a world object
 --
--- Each style registers itself with ns.RegisterEffectStyle, and the Objects tab
--- lists whatever is registered. Effects.lua registers the sonar ripple the same
+-- Each style registers itself with ns.RegisterEffectStyle, and the Effects and
+-- Objects tabs list whatever is registered. Effects.lua registers the sonar ripple the same
 -- way. To add a style, add a Style{} block; to drop one, delete its block.
 -- Removing this file from the .toc leaves the ripple.
 --
@@ -11,7 +11,7 @@
 --   t  seconds since it started, already multiplied by the speed setting
 --   R  px, the reach of the effect (as far as the ripple's rings spread)
 --   a  the brightness setting
--- Positions are px from the object's middle, y up. Speed and brightness are the
+-- Positions are px from the owner's middle, y up. Speed and brightness are the
 -- Effects tab's. Textures: assets/make_effects.py.
 --------------------------------------------------------------------------------
 

@@ -1,15 +1,16 @@
 --------------------------------------------------------------------------------
 -- NPC Sonar -- nameplate effects
 --
--- The sonar ripple around matched nameplates, and the window's Effects tab
--- that configures it (with a live preview), along with the marker's size and
--- height, which Core owns.
+-- What draws attention to a matched NPC: the sonar ripple, or any other
+-- registered effect (ns.effectStyles). And the window's Effects tab that
+-- configures it (with a live preview), along with the marker's size and height,
+-- which Core owns.
 --
--- Core asks for one ripple per nameplate overlay through ns.NewRipple and
+-- Core asks for one effect per nameplate overlay through ns.NewPlateEffect and
 -- calls :PlayOnPlate / :Stop on it; it knows nothing else about the effect.
--- Objects.lua does the same with :PlayAround, for world objects.
+-- The ripple is also registered as an effect itself, for world objects.
 -- Removing this file from the .toc leaves plates with their marker and no
--- ripple, and the window without the Effects tab. The marker size and height
+-- effect, and the window without the Effects tab. The marker size and height
 -- (Core's settings) then keep their saved values but have no control left.
 -- Design and settings: docs/nameplate-effects.md.
 --------------------------------------------------------------------------------
@@ -28,8 +29,12 @@ local SPEEDS      = { 0.5, 0.75, 1, 1.25, 1.5, 2 }
 local RING_COUNTS = { 1, 2, 3, 4 }
 local THICKNESSES = { 1, 2, 3, 4 }
 local BRIGHTNESS  = { 0.3, 0.5, 0.7, 0.9, 1 }
+local HEIGHTS     = {}  -- px up (+) or down (-) from the default spot
+for v = -200, 100, 10 do HEIGHTS[#HEIGHTS + 1] = v end
 
 local DEFAULTS = {
+    npcEffect         = "ripple",  -- an effect's id; not checked at load, ns.EffectStyle falls back
+    npcEffectOffset   = 0,      -- height of every effect but the ripple
     rippleMode        = "bar",  -- around the health bar, around the marker, or none
     pingSize          = 1,      -- how far rings spread; the key predates this module, kept so saved sizes carry over
     rippleSpeed       = 1,      -- multiplies the ping rate
@@ -39,6 +44,7 @@ local DEFAULTS = {
     rippleMarkerColor = true,   -- names with their own {tag} ripple in that marker's colour
 }
 local ALLOWED = {
+    npcEffectOffset = HEIGHTS,
     rippleMode = MODES, pingSize = SIZES, rippleSpeed = SPEEDS, rippleRings = RING_COUNTS,
     rippleThickness = THICKNESSES, rippleAlpha = BRIGHTNESS, rippleMarkerColor = { true, false },
 }
@@ -176,7 +182,7 @@ Ripple.__index = Ripple
 
 -- `owner` is the marker frame: marker rings are drawn behind its icon, and
 -- everything hides with it.
-function ns.NewRipple(owner)
+local function NewRipple(owner)
     local r = setmetatable({ owner = owner, circles = {}, rects = {}, t = 0 }, Ripple)
     r.driver = ns.NewDriver(owner, r)
     return r
@@ -261,10 +267,6 @@ function Ripple:PlayAround(size, color)
     self:Begin(nil, color, size)
 end
 
-function Ripple:PlayOnPlate(plate, color)
-    return self:Play(HealthBarOf(plate), color)
-end
-
 function Ripple:Stop()
     self.playing = false
     self.driver:Hide()
@@ -337,34 +339,101 @@ function Ripple:Update(elapsed)
 end
 
 --------------------------------------------------------------------------------
+-- The effect on one nameplate overlay: the ripple, or the chosen other effect.
+-- Only the ripple can follow the health bar or sit behind the marker. The others
+-- draw around a point, which is put below the plate, on the NPC itself. Tall ones
+-- (beam, arrow) and large sizes still reach the plate, so they are drawn behind it.
+
+local NPC_SIZE = 36   -- px at 100%, the same as world objects at their default size
+-- px below the plate's centre: enough for the scope to clear the health bar at
+-- 100%. How far the plate floats above the NPC's middle depends on its size and
+-- the camera, and addons can't measure it, hence the npcEffectOffset setting.
+local NPC_DROP = 70
+local BEHIND   = 0    -- frame level under the plate's health bar and the marker
+
+local PlateEffect = {}
+PlateEffect.__index = PlateEffect
+
+function ns.NewPlateEffect(owner)
+    return setmetatable({
+        ripple = NewRipple(owner),
+        holder = CreateFrame("Frame", nil, owner),  -- what the other effects draw around
+    }, PlateEffect)
+end
+
+local function IsRipple() return ns.EffectStyle(ns.db.npcEffect).id == "ripple" end
+
+-- `plate` is what the height is measured from, `bar` the health bar, if any, and
+-- `level` the frame level for effects other than the ripple.
+-- Meant to be called on every scan tick. Returns whether anything plays.
+function PlateEffect:Play(plate, bar, color, level)
+    local h = self.holder
+    if IsRipple() then
+        if h.effect then h.effect:Stop() end
+        return self.ripple:Play(bar, color)
+    end
+    if self.ripple.playing then self.ripple:Stop() end
+    local y = ns.db.npcEffectOffset - NPC_DROP
+    if h.y ~= y then
+        h.y = y
+        -- Two anchors, not one plus a size: see docs/nameplate-effects.md.
+        local half = NPC_SIZE / 2
+        h:SetPoint("TOPLEFT", plate, "CENTER", -half, y + half)
+        h:SetPoint("BOTTOMRIGHT", plate, "CENTER", half, y - half)
+    end
+    -- Every time: the ripple raises the overlay (LiftRects), and this frame with
+    -- it, so the layer would depend on what the plate showed before.
+    h:SetFrameLevel(level)
+    ns.PlayEffect(h, ns.db.npcEffect, NPC_SIZE * ns.db.pingSize,
+        ns.db.rippleMarkerColor and color or ns.PING_COLOR)
+    return true
+end
+
+function PlateEffect:PlayOnPlate(plate, color)
+    return self:Play(plate, HealthBarOf(plate), color, BEHIND)
+end
+
+function PlateEffect:Stop()
+    self.ripple:Stop()
+    if self.holder.effect then self.holder.effect:Stop() end
+end
+
+--------------------------------------------------------------------------------
 -- Effects tab. Every change is saved at once and shows in the preview on the
 -- next frame; matched plates pick it up on the next scan tick.
 
 local MODE_LABELS = { bar = "Health bar", marker = "Marker", off = "Off" }
--- Tall enough for the largest marker (2x) at its highest (+60 px) over the bar.
+-- With the ripple, tall enough for the largest marker (2x) at its highest (+60 px)
+-- over the bar. With other effects a large or high marker and a low or large
+-- effect are cut off. Accepted: a box that fits them all would be mostly empty.
 local PREVIEW_H   = 170
+-- Where the bar sits in the preview, px from the bottom: low for the ripple, to
+-- leave room for a high marker; higher for effects that go below the bar.
+local BAR_Y_RIPPLE, BAR_Y_OTHER = 22, 115
 
 local function Percent(v) return ("%d%%"):format(math.floor(v * 100 + 0.5)) end
 local function Px(v) return ("%d px"):format(v) end
 local function Offset(v) return ("%+d px"):format(v) end
 
 local steppers = {}
-local preview, previewBar, previewMarker, previewIcon, colorToggle
+local preview, previewBar, previewMarker, previewIcon, colorToggle, effectStepper
 
 -- A caption and a < value > stepper at (x, y) on `page`. `needs` returns
--- false when the setting does nothing right now (greys the arrows out).
+-- false when the setting does nothing right now (greys the arrows out). Set
+-- `showIf` on the result to a function to hide it instead, when two share a spot.
 local function Stepper(page, x, y, width, caption, key, values, format, tooltip, needs)
     local cap = S.Caption(page, caption)
     cap:SetPoint("TOPLEFT", x, y)
     local st = S.Stepper(page, width, function(delta) ns.StepSetting(key, values, delta) end, tooltip)
     st:SetPoint("TOPLEFT", x, y - 14)
-    st.key, st.format, st.needs = key, format, needs
+    st.cap, st.key, st.format, st.needs = cap, key, format, needs
     steppers[#steppers + 1] = st
     return st
 end
 
-local function RippleOn() return ns.db.rippleMode ~= "off" end
-local function BarRipple() return ns.db.rippleMode == "bar" end
+local function NotRipple() return not IsRipple() end
+local function EffectOn() return ns.db.rippleMode ~= "off" or not IsRipple() end
+local function BarRipple() return ns.db.rippleMode == "bar" and IsRipple() end
 
 local function Build(page, width)
     local half = (width - 8) / 2
@@ -385,7 +454,6 @@ local function Build(page, width)
 
     previewBar = CreateFrame("Frame", nil, preview, "BackdropTemplate")
     previewBar:SetSize(130, 10)
-    previewBar:SetPoint("BOTTOM", 0, 22)
     S.Backdrop(previewBar, { 0.05, 0.05, 0.05, 1 }, { 0, 0, 0, 1 })
     local fill = previewBar:CreateTexture(nil, "ARTWORK")
     fill:SetPoint("TOPLEFT", 1, -1)
@@ -396,44 +464,58 @@ local function Build(page, width)
     previewMarker = CreateFrame("Frame", nil, preview)
     previewIcon = previewMarker:CreateTexture(nil, "OVERLAY")
     previewIcon:SetAllPoints()
-    previewMarker.ripple = ns.NewRipple(previewMarker)
+    previewMarker.fx = ns.NewPlateEffect(previewMarker)
 
-    -- Ripple --------------------------------------------------------------------
-    Stepper(page, 0, y, width, "Ripple around", "rippleMode", MODES,
+    -- Effect --------------------------------------------------------------------
+    local effectCap = S.Caption(page, "Effect on NPCs")
+    effectCap:SetPoint("TOPLEFT", 0, y)
+    effectStepper = S.Stepper(page, width, function(delta) ns.StepEffect("npcEffect", delta) end,
+        "What draws attention to a matching NPC, besides the marker.\n"
+        .. "The sonar ripple goes around the health bar or the marker,\n"
+        .. "the others on the NPC, below its nameplate. For no effect,\n"
+        .. "pick the sonar ripple and set Ripple around to Off.\n"
+        .. "World objects have their own on the Objects tab.")
+    effectStepper:SetPoint("TOPLEFT", 0, y - 14)
+    y = y - 40 - 8
+
+    -- These two share a spot: each means nothing for the other's effects.
+    Stepper(page, 0, y, half, "Ripple around", "rippleMode", MODES,
         function(v) return MODE_LABELS[v] end,
         "Health bar: rings spread out from the nameplate's health bar\n"
         .. "(Blizzard's, or EllesmereUI, Plater, ElvUI or Kui nameplates).\n"
         .. "Plates where none is found (name-only plates) get rings\n"
         .. "around the marker instead.\n"
-        .. "Marker: rings behind the marker icon.\nOff: the marker only.")
+        .. "Marker: rings behind the marker icon.\nOff: the marker only.").showIf = IsRipple
+    Stepper(page, 0, y, half, "Effect height", "npcEffectOffset", HEIGHTS, Offset,
+        "Moves the effect down (<) or up (>). The game floats nameplates\n"
+        .. "higher above some NPCs than others, so no height fits all of\n"
+        .. "them. Far from the middle, the preview cuts it off.").showIf = NotRipple
+    Stepper(page, half + 8, y, half, "Effect size", "pingSize", SIZES, Percent,
+        "How large the effect is, or how far the ripple's rings spread", EffectOn)
     y = y - 40 - 8
 
-    -- Speed, rings and brightness stay usable with the ripple off: the effects
-    -- on world objects use them too.
-    Stepper(page, 0, y, half, "Ripple size", "pingSize", SIZES, Percent,
-        "How far the rings spread", RippleOn)
-    Stepper(page, half + 8, y, half, "Speed", "rippleSpeed", SPEEDS, Percent,
+    -- Speed, rings and brightness stay usable whatever is chosen here: the
+    -- effects on world objects use them too.
+    Stepper(page, 0, y, half, "Speed", "rippleSpeed", SPEEDS, Percent,
         "How fast the effect runs, on world objects too")
-    y = y - 40 - 8
-
-    Stepper(page, 0, y, half, "Rings", "rippleRings", RING_COUNTS, tostring,
-        "Rings in flight at once, on world objects too")
     Stepper(page, half + 8, y, half, "Brightness", "rippleAlpha", BRIGHTNESS, Percent,
         "How bright the effect is, on world objects too")
     y = y - 40 - 8
 
-    Stepper(page, 0, y, half, "Line thickness", "rippleThickness", THICKNESSES, Px,
+    Stepper(page, 0, y, half, "Rings", "rippleRings", RING_COUNTS, tostring,
+        "The sonar ripple's rings in flight at once, on world objects too")
+    Stepper(page, half + 8, y, half, "Line thickness", "rippleThickness", THICKNESSES, Px,
         "Thickness of the rings around the health bar", BarRipple)
     y = y - 40 - 8
 
-    colorToggle = S.Toggle(page, "Colour rings by the NPC's own marker", function(on)
+    colorToggle = S.Toggle(page, "Colour effect by the NPC's own marker", function(on)
         ns.db.rippleMarkerColor = on
         ns.Refresh()
     end)
     colorToggle:SetPoint("TOPLEFT", 0, y)
-    S.Tooltip(colorToggle, "Names with their own marker ({skull} etc.) ripple in that\n"
-        .. "marker's colour, so several matches stay apart. Off, every\n"
-        .. "ripple is sonar blue.")
+    S.Tooltip(colorToggle, "Names with their own marker ({skull} etc.) get the effect in\n"
+        .. "that marker's colour, so several matches stay apart. Off,\n"
+        .. "every effect is sonar blue.")
     y = y - 18 - 14
 
     -- Marker (Core's settings) ---------------------------------------------------
@@ -444,7 +526,7 @@ local function Build(page, width)
         .. "e.g. to clear buffs and debuffs shown above it.")
     y = y - 40 - 12
 
-    local reset = S.Button(page, "Reset ripple to defaults", width, 26)
+    local reset = S.Button(page, "Reset effect to defaults", width, 26)
     reset:SetPoint("TOPLEFT", 0, y)
     reset:SetScript("OnClick", function()
         for key, default in pairs(DEFAULTS) do ns.db[key] = default end
@@ -462,17 +544,25 @@ local function Refresh()
         st.less:SetEnabled(on)
         st.more:SetEnabled(on)
         st.label:SetTextColor(unpack(on and C.text or C.muted))
+        if st.showIf then
+            st:SetShown(st.showIf())
+            st.cap:SetShown(st.showIf())
+        end
     end
+    effectStepper.label:SetText(ns.EffectStyle(ns.db.npcEffect).label)
     colorToggle:SetChecked(ns.db.rippleMarkerColor)
 
+    previewBar:ClearAllPoints()
+    previewBar:SetPoint("BOTTOM", 0, IsRipple() and BAR_Y_RIPPLE or BAR_Y_OTHER)
     local size = ns.OVERLAY_SIZE * ns.db.markerScale
     previewMarker:SetSize(size, size)
     previewMarker:ClearAllPoints()
     previewMarker:SetPoint("BOTTOM", previewBar, "TOP", 0, 6 + ns.MARKER_GAP + ns.db.markerOffset)
     previewIcon:SetTexture(ns.IconPath(ns.db.icon))
-    previewMarker.ripple:Play(previewBar, ns.PING_COLOR)
+    -- The box's own level: above its background, behind the bar and marker.
+    previewMarker.fx:Play(previewBar, previewBar, ns.PING_COLOR, preview:GetFrameLevel())
 end
 
-ns.RegisterEffectStyle({ id = "ripple", label = "Sonar ripple", new = ns.NewRipple })
+ns.RegisterEffectStyle({ id = "ripple", label = "Sonar ripple", new = NewRipple })
 
 ns.RegisterTab({ title = "Effects", build = Build, refresh = Refresh })

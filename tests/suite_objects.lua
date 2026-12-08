@@ -1,16 +1,17 @@
 -- Objects.lua: the ripple on world objects, and the game settings it holds.
 local ns = ...
+NpcSonarDB = { objects = false }   -- what 1.7.0 saved for everyone by default
 Fire("ADDON_LOADED", "NpcSonar")
 Fire("PLAYER_LOGIN")
 
 local ore = { name = "Copper Vein", object = true, cursor = "Crosshair_Mine_64", plate = NewPlate() }
 units.nameplate1 = ore
 Fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
-check("off by default: no ripple", not RingOn(ore.plate))
-check("off by default: game settings untouched", cvars.SoftTargetInteract == "1")
-
+check("on by default, also after 1.7.0, without a scan", RingOn(ore.plate) and not ns.scanning)
+SlashCmdList.NPCSONAR("objects off")
+check("off: no ripple", not RingOn(ore.plate))
+check("off: game settings put back", cvars.SoftTargetInteract == "1")
 SlashCmdList.NPCSONAR("objects on")
-check("on without a scan", ns.db.objects and not ns.scanning)
 check("soft interact switched on", cvars.SoftTargetInteract == "3" and cvars.SoftTargetIconGameObject == "1")
 check("a larger range of the player's is kept", cvars.SoftTargetInteractRange == "45")
 local color, ripple = RingOn(ore.plate)
