@@ -35,6 +35,6 @@ Releases work the same way as in the ChattyLittleNpc and Tank Tools repos:
 4. `.github/workflows/release.yml` then zips `NpcSonar/` and attaches
    `NpcSonar-<tag>.zip` to that release.
 5. CurseForge packages the tag by itself: a webhook on the repo tells it about
-   the push, and `pkgmeta.yaml` says what goes in the zip. The project page's
-   text is not updated that way; paste `CURSEFORGE.md` there by hand when it
-   changes.
+   the GitHub Release (a pushed tag alone does nothing), and `pkgmeta.yaml`
+   says what goes in the zip. The project page's text is not updated that way;
+   paste `CURSEFORGE.md` there by hand when it changes.
