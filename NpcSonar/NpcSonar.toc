@@ -18,13 +18,18 @@ Libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
 # their hooks (ns.SetStatus, ns.Refresh, ns.UpdateMarkButton,
 # ns.UpdateIndicator) once something is scanning, by which point they have
 # loaded. Style before the files that build widgets from it; MarkButton
-# and Radar read ns.Style at file scope. Effects registers its settings and
+# reads ns.Style at file scope. The window's tabs after Scan follow
+# the order their files register them: Marker, Effects, Sound, Objects.
+# Marker and Sound are only tabs for Core's settings (the nameplate marker, the
+# default sound); each can be removed. Effects registers its settings and
 # window tab with Core at file scope, so it needs Core and Style first; it can
 # be removed (plates then get a marker and no effect, and no Effects tab).
 # EffectStyles adds more effects for NPCs and world objects; after Effects so the
 # ripple is listed first. Objects (marks ore, herbs, chests, ...) registers a
 # tab, a command and its game settings at file scope, so it comes after Core,
-# Pin and Style; after Effects only to put its tab second. Both can be removed.
+# Pin and Style. Both can be removed. RareScannerLink hands RareScanner's finds
+# to the scan; it registers a setting, a Scan-tab option and a debug line, so it
+# needs Core, and hooks RareScanner once that has loaded. It can be removed.
 # Bindings.xml is picked up by the client automatically and is not listed.
 Core.lua
 Pin.lua
@@ -32,10 +37,12 @@ Lists.lua
 Sightings.lua
 Quests.lua
 Style.lua
+Marker.lua
 Effects.lua
 EffectStyles.lua
+Sound.lua
 Objects.lua
+RareScannerLink.lua
 UI.lua
 MarkButton.lua
-Radar.lua
 Launchers.lua

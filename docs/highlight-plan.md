@@ -3,6 +3,11 @@
 Status: proposal, 8 December 2026. Nothing below is built or decided. When an
 item is built, move its details to the matching topic page and drop it here.
 
+Update, 9 December 2026: the minimap radar was removed in 1.9.0; long-range
+rares are left to RareScanner ([rarescanner.md](rarescanner.md)). Items below
+that build on the radar (5, the radar-beacon note under 4, and question 4)
+no longer apply as written.
+
 ## Recommendation
 
 Effects on scanned NPCs (1) are built: see

@@ -49,6 +49,9 @@ function methods:GetStringWidth() return 10 end
 function methods:GetWidth() return 10 end
 function methods:GetHeight() return 10 end
 function methods:GetFrameLevel() return self.level or 1 end
+-- nil until a suite sets f.left / f.top, as for a frame the client hasn't laid out
+function methods:GetLeft() return self.left end
+function methods:GetTop() return self.top end
 function methods:SetFrameLevel(l) self.level = l end
 function methods:GetText() return "" end
 function methods:GetParent() return self.parent end
@@ -173,6 +176,14 @@ function RingOn(plate)
         end
     end
     return found and found.color, found, n
+end
+
+-- Whether the scan's marker icon shows on a plate (Core's overlay texture).
+function MarkerOn(plate)
+    for _, f in ipairs(frames) do
+        if f.parent == plate and f.shown and f.tex then return f.tex.shown end
+    end
+    return false
 end
 
 -- pcall that prints the error, so a failed check says why.

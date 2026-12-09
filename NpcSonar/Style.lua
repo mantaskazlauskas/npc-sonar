@@ -115,6 +115,10 @@ function S.Toggle(parent, text, onChange)
     label:SetText(text)
     row:SetWidth(16 + 8 + label:GetStringWidth() + 4)
 
+    function row:SetText(t)
+        label:SetText(t)
+        self:SetWidth(16 + 8 + label:GetStringWidth() + 4)
+    end
     function row:SetChecked(on)
         self.checked = on and true or false
         fill:SetShown(self.checked)
@@ -198,5 +202,99 @@ function S.Stepper(parent, width, onStep, tooltip)
     less:SetScript("OnClick", function() onStep(-1) end)
     more:SetScript("OnClick", function() onStep(1) end)
     row.less, row.more = less, more
+    return row
+end
+
+--------------------------------------------------------------------------------
+-- Colour swatch: a small box in the colour, plus its label; a click opens the
+-- game's colour picker. get() returns the colour as "RRGGBB" (ns.HexColor),
+-- set(hex) saves one. While the picker is open every change is set at once, so
+-- effects follow live; Cancel sets the colour it had before.
+--
+-- The picker's API changed in Retail 10.2.5 (SetupColorPickerAndShow with an
+-- info table); clients from before that take fields on ColorPickerFrame and
+-- ShowUIPanel. Both are handled, so it works on every client the .toc lists.
+
+-- The swatch the picker is open for, or nil. The picker doesn't block the
+-- window, so the setting a swatch writes can change under it (another kind
+-- chosen on the Objects tab, a Reset); S.CloseColorPicker then cuts it off,
+-- and its callbacks check they are still the current ones before writing.
+local openFor
+
+function S.CloseColorPicker()
+    if not openFor then return end
+    openFor = nil
+    if ColorPickerFrame then ColorPickerFrame:Hide() end
+end
+
+local function OpenPicker(hex, onPick)
+    local c = ns.HexColor(hex) or ns.PING_COLOR
+    local picker = ColorPickerFrame
+    local mine = {}
+    openFor = mine
+    local function Picked()
+        if openFor ~= mine then return end
+        local r, g, b = picker:GetColorRGB()
+        onPick(ns.ToHex(r, g, b))
+    end
+    local function Cancelled()
+        if openFor ~= mine then return end
+        openFor = nil
+        onPick(hex)
+    end
+    if picker.SetupColorPickerAndShow then
+        picker:SetupColorPickerAndShow({
+            r = c[1], g = c[2], b = c[3], hasOpacity = false,
+            swatchFunc = Picked, cancelFunc = Cancelled,
+        })
+    else
+        picker:Hide()  -- a picker open for someone else would get our colour
+        picker.hasOpacity, picker.opacityFunc = false, nil
+        picker.previousValues = { r = c[1], g = c[2], b = c[3] }
+        picker.func, picker.cancelFunc = Picked, Cancelled
+        picker:SetColorRGB(c[1], c[2], c[3])
+        ShowUIPanel(picker)
+    end
+    -- Both share the DIALOG strata with our window; keep the picker in front.
+    if picker.Raise then picker:Raise() end
+end
+
+function S.ColorSwatch(parent, text, get, set)
+    local row = CreateFrame("Button", nil, parent)
+    row:SetHeight(18)
+
+    local box = CreateFrame("Frame", nil, row, "BackdropTemplate")
+    box:SetSize(16, 16)
+    box:SetPoint("LEFT")
+    S.Backdrop(box, C.panel)
+    local fill = box:CreateTexture(nil, "ARTWORK")
+    fill:SetPoint("TOPLEFT", 2, -2)
+    fill:SetPoint("BOTTOMRIGHT", -2, 2)
+    fill:SetColorTexture(1, 1, 1)
+
+    local label = S.Font(row, 12, C.text)
+    label:SetPoint("LEFT", box, "RIGHT", 8, 0)
+    label:SetText(text)
+    row:SetWidth(16 + 8 + label:GetStringWidth() + 4)
+    row.label = label
+
+    function row:Refresh()
+        local c = ns.HexColor(get()) or ns.PING_COLOR
+        fill:SetVertexColor(c[1], c[2], c[3])
+        local on = self:IsEnabled()
+        fill:SetAlpha(on and 1 or 0.35)
+        label:SetTextColor(unpack(on and C.text or C.muted))
+    end
+    row:SetScript("OnClick", function(self)
+        if not ColorPickerFrame then return end
+        OpenPicker(get(), function(hex)
+            set(hex)
+            self:Refresh()
+        end)
+    end)
+    row:SetScript("OnEnter", function(self)
+        if self:IsEnabled() then box:SetBackdropBorderColor(unpack(C.accent)) end
+    end)
+    row:SetScript("OnLeave", function() box:SetBackdropBorderColor(unpack(C.border)) end)
     return row
 end

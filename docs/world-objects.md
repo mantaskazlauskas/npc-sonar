@@ -57,13 +57,17 @@ Don't run this together with OneForAll's "Sparkle on herbs & ore" (off by
 default there); one of the two has to be off. Both switch
 `SoftTargetNameplateInteract` on and off.
 
-## Ring colour
+## Kinds
 
 No API gives an object's kind. `SetUnitCursorTexture` sets the cursor the
 client would show over it, and the kind is read from that texture's atlas or
 file name (`CURSORS`), or its file ID (`CURSOR_FILES`). `C_QuestLog.UnitIsRelatedToActiveQuest` is asked first,
-so a quest herb is yellow. Anything else is blue. `/npcsonar debug` prints what
-came back; add missing cursors to those two tables.
+so a quest herb counts as a quest object. Anything else is `other`.
+`/npcsonar debug` prints what came back; add missing cursors to those two tables.
+
+The kinds are `quest`, `herb`, `ore`, `loot` and `other` (`KINDS` in
+Objects.lua). Each has its own on/off, effect and colour, edited on the Objects
+tab one kind at a time; size and height are shared.
 
 ## Effects
 
@@ -99,8 +103,17 @@ others are added as light, which shows poorly on snow and sand.
 | `markObjects` | true/false | true |
 | `objectScale` | 0.5-3 (of 24 px) | 1.5 |
 | `objectOffset` | -200 to 60 px, up is positive | 0 |
-| `objectColors` | true/false | true |
-| `objectEffect` | an effect id | `"ripple"` |
+| `object<Kind>On` | true/false | true |
+| `object<Kind>Effect` | an effect id | `"ripple"` |
+| `object<Kind>Color` | `"RRGGBB"` | quest `FFD933`, herb `59F259`, ore `FF8C33`, loot `CC73FF`, other `40B3F2` |
+
+`<Kind>` is `Quest`, `Herb`, `Ore`, `Loot` or `Other` (`objectOreEffect`).
+Flat keys, so Core fills and checks them like any other setting.
+
+Until 1.9.0 there were `objectEffect` (one effect for every kind) and
+`objectColors` (false: everything sonar blue). A migration copies the effect
+to every kind and, with colours off, sets every kind to sonar blue, unless the
+kind already has a value of its own; then it removes both keys.
 
 1.7.0 called the first one `objects`, off by default. Core saves defaults, so
 everyone who ran 1.7.0 has `objects = false`, chosen or not. Hence the new name;
@@ -126,9 +139,14 @@ neither move nor resize it.
   who updates gets the changed Interact key, also those who had turned it off.
 - It keeps a switch, for players who want their Interact key as it was or use
   OneForAll's sparkle. Its label says what off means.
-- Independent of the scan, and of **Ripple around: Off**, which is about NPCs.
-- No filter by kind: the kind is a best guess, and a wrong guess should cost a
-  colour, not the ripple.
+- Independent of the scan, and of the NPC effect switch (Effects tab), which is about NPCs.
+- Per-kind on/off, effect and colour (December 2026, at players' request: they
+  want herbs and ore to look different, and some want only some kinds). This
+  replaces the earlier rule "no filter by kind". The kind is still a best
+  guess, so every kind stays on by default, and a misread object lands under
+  Other, which is on too, rather than going unmarked.
+  A kind switched off also keeps `SoftTargetNameplateInteract` closed when it
+  is the interact target, or the client would show its own bare plate there.
 - When a scan's ripple plays on an object's plate (its name was typed, or a
   tracked quest needs it), the object ripple gives way (`ns.IsPlateRippling`).
 - The badge doesn't light up for objects, since they can't be targeted, and

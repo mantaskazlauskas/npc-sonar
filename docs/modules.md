@@ -9,10 +9,29 @@ listing them by name.
 A module declares its own saved settings at file scope. On `ADDON_LOADED`
 Core fills each missing one from its default, and resets a saved value that
 isn't in `allowed` (when given) — the same rule Core applies to its own
-`DEFAULTS`. Settings live flat in `NpcSonarDB` next to Core's.
+`DEFAULTS`. `allowed` is a list of values or a function that says whether a
+value is allowed (`ns.IsHexColor` for picked colours). Settings live flat in
+`NpcSonarDB` next to Core's.
+
+## Colours: `ns.HexColor(hex)`, `ns.ToHex(r, g, b)`, `ns.IsHexColor(v)`
+
+Colours the player picks are saved as `"RRGGBB"` text. `ns.HexColor` turns one
+into the `{ r, g, b }` table effects take, the same table every time for the
+same text: the ripple re-tints its rings only when the table changes.
+`ns.PING_HEX` / `ns.PING_COLOR` is the sonar blue, the default.
+`ns.Style.ColorSwatch(parent, text, get, set)` is the swatch that opens the
+game's colour picker (both its Retail 10.2.5+ API and the older one); `get`
+and `set` deal in hex. Picks are set live; Cancel sets the old colour.
 
 Keys keep their old names when a setting moves between files (`pingSize`
 moved from Core to Effects.lua), so saved values carry over.
+
+## Migrations: `ns.RegisterMigration(fn)`
+
+`fn(db)` gets the raw `NpcSonarDB` on `ADDON_LOADED`, before any setting is
+filled or checked. Use it when a saved value stops being allowed but means
+something to carry over: the check would otherwise reset it first. Effects.lua
+turns the old `rippleMode = "off"` into `npcEffectOn = false` this way.
 
 ## Window tabs: `ns.RegisterTab(def)`
 
@@ -25,11 +44,35 @@ ns.RegisterTab({
 ```
 
 `UI.lua` builds the window on first open: its own **Scan** tab first, then
-registered tabs in registration order. Each gets a page under the tab bar,
+registered tabs in registration order (`.toc` order: Marker, Effects, Sound,
+Objects). Scan is only about which NPCs to find and how to track and target
+them; how a match is pointed out goes on the other tabs. Each gets a page under the tab bar,
 `width` wide; `build` lays it out and returns its height, which the window
-uses for its own height while that tab is shown. `refresh` runs from
+uses for its own height while that tab is shown. The window is pinned by its
+top-left corner (saved as `NpcSonarDB.point`), so switching tabs grows or
+shrinks it downward and the tab bar stays where it is. `refresh` runs from
 `ns.Refresh()` (after any setting change). Start/Stop stay under every tab.
 With no registered tabs, the tab bar is left out.
+
+## Scan-tab options: `ns.RegisterScanOption(def)`
+
+`{ key, text, tooltip?, available?, onChange? }`: an on/off toggle for a saved
+true/false setting (register it with `ns.RegisterSetting`), listed under the
+Scan tab's own toggles. `available` is asked when the window is built; false
+leaves the toggle out, for an option that needs another addon
+(RareScannerLink.lua).
+
+## Watched names: `ns.Watch(name, seconds, replace)`
+
+Asks the scan to mark NPCs named `name` (exact match, case ignored) for
+`seconds`, without announcing them: for finds another addon has already
+announced. They are kept apart from the player's rows: a Start keeps them, and
+they go on Stop, on expiry, or when the NPC is seen dead (whatever "Stop
+looking for an NPC once it dies" says). With no scan running, one is started
+without the rows, and without ending a paused automatic quest scan.
+`replace` forgets the other watched names first; `ns.Unwatch()` forgets all.
+The badge macro includes them, and Quests.lua asks `ns.NothingLeft()` before
+stopping a scan whose quests are done. Used by RareScannerLink.lua ([rarescanner.md](rarescanner.md)).
 
 ## Commands and debug: `ns.RegisterCommand(name, fn)`, `ns.RegisterDebug(fn)`
 
@@ -75,10 +118,10 @@ the module replaces it (Core loads first in the `.toc`). Removing the module
 leaves the stub. Example: `ns.NewPlateEffect` returns nil without Effects.lua,
 and plates get their marker with no effect.
 
-Known gap: the marker size and height are Core's settings, but their controls
-are on the Effects tab, so without Effects.lua they keep their saved values
-with nothing in the window to change them. Accepted: they belong next to the
-ripple settings, and the preview needs them.
+Some tabs only hold controls for Core's settings: Marker.lua (the nameplate
+marker's switch, default marker, size and height) and Sound.lua (the default
+sound). Removing one leaves the settings at their saved values with no control
+in the window. The Effects preview still draws the marker from Core's settings.
 
 ## Shared widgets
 

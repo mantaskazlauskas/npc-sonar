@@ -27,15 +27,14 @@ local DEFAULTS = {
     doneOnDeath = true, -- stop looking for a name once an NPC found under it dies
     skipTapped = true, -- ignore NPCs tagged by someone outside your group (alerts and the badge)
     badge   = true,   -- show the sonar badge; its keybind works either way (MarkButton.lua)
-    radar   = true,   -- detect matching rares on the minimap and point at them (Radar.lua)
-    waypoint = true,  -- drop a map waypoint on rares the radar finds (Sightings.lua)
     sound   = "RAID_WARNING",  -- a SOUNDKIT key, or "NONE"
+    npcMarker = true, -- the marker icon over matching NPCs' nameplates (Marker tab); the effect has its own switch
     markerScale = 1,  -- nameplate marker's size, a multiple of the default (ns.MARKER_SCALES)
     markerOffset = 0, -- nameplate marker's height above its default spot, in px (ns.MARKER_OFFSETS)
     questMode = "off", -- scan for quests in the log on its own: "off", "zone" or "all" (Quests.lua)
 }
 
--- Steps offered in the window (Effects tab) for the marker's size and height. A
+-- Steps offered in the window (Marker tab) for the marker's size and height. A
 -- saved value outside its list is reset to the default at load.
 ns.MARKER_SCALES = { 0.5, 0.75, 1, 1.25, 1.5, 2 }
 ns.MARKER_OFFSETS = { -20, -15, -10, -5, 0, 5, 10, 15, 20, 25, 30, 40, 50, 60 }
@@ -46,11 +45,28 @@ ns.QUEST_MODES = { "off", "zone", "all" }
 -- Settings a module brings with it (Effects.lua), so Core doesn't list them.
 -- At load each is filled from its default, and a saved value that isn't one
 -- of `allowed` (when given) is reset to it, as for the settings above.
+-- `allowed` is a list of values, or a function(v) that says whether v is one
+-- (ns.IsHexColor, for colours the player picks freely).
 -- Register at file scope: they are applied on ADDON_LOADED.
 local moduleSettings = {}
 function ns.RegisterSetting(key, default, allowed)
     moduleSettings[key] = { default = default, allowed = allowed }
 end
+
+-- Changes a module makes to saved settings from an older version, before they
+-- are filled and checked: fn(db) gets the raw NpcSonarDB. Needed when a value
+-- stops being allowed but means something to carry over (Effects.lua's
+-- rippleMode "off"), since the check would reset it first. Register at file scope.
+local migrations = {}
+function ns.RegisterMigration(fn)
+    migrations[#migrations + 1] = fn
+end
+
+-- Saved by Radar.lua, removed in 1.9.0: long-range rare finding is left to
+-- RareScanner, whose finds RareScannerLink.lua hands to the scan instead.
+ns.RegisterMigration(function(db)
+    db.radar, db.waypoint, db.radarPoint, db.npcInfo = nil, nil, nil, nil
+end)
 
 -- Window tabs a module adds after the window's own Scan tab. UI.lua builds
 -- them, in registration order, the first time the window opens:
@@ -60,6 +76,16 @@ end
 ns.windowTabs = {}
 function ns.RegisterTab(def)
     ns.windowTabs[#ns.windowTabs + 1] = def
+end
+
+-- On/off options a module adds to the Scan tab, under Core's own toggles:
+--   { key = "rareScanner",                  -- a saved true/false (ns.RegisterSetting)
+--     text = "...", tooltip = "...",
+--     available = function() return ... end, -- optional: false leaves it out of the window
+--     onChange = function(on) end }          -- optional, after the setting is saved
+ns.scanOptions = {}
+function ns.RegisterScanOption(def)
+    ns.scanOptions[#ns.scanOptions + 1] = def
 end
 
 -- Slash commands a module adds: fn(rest) runs for "/npcsonar <name> <rest>".
@@ -201,6 +227,14 @@ function ns.SoundChoices()
     return list
 end
 
+-- The name the window shows for a sound key ("None" for one this client lacks).
+function ns.SoundLabel(key)
+    for _, s in ipairs(ns.SoundChoices()) do
+        if s.key == key then return s.label end
+    end
+    return "None"
+end
+
 function ns.PlayAlertSound(key)
     key = key or ns.db.sound
     local id = key ~= "NONE" and SOUNDKIT and SOUNDKIT[key]
@@ -247,6 +281,10 @@ end
 ns.scanning = false
 local wanted = {}
 local wantedIcon = {}    -- wanted entry -> marker from its {tag}; absent = the default marker
+-- Names another module asked to have marked (ns.Watch): lower-cased ->
+-- { untilT = GetTime() it expires at, name = as given, for chat lines }. Kept apart from `wanted`, which is the player's rows: they
+-- are never announced, survive a Start, and go on Stop, death or expiry.
+local watched = {}
 local ticker
 local alerted = {}       -- GUID -> wanted entry it matched, for NPCs announced this scan
 local lastAlertAt = -math.huge
@@ -274,12 +312,7 @@ function ns.Refresh() end
 function ns.UpdateMarkButton() end
 function ns.UpdateIndicator() end
 function ns.SetupLaunchers() end
-function ns.RadarScan() end
-function ns.RadarTick() end
-function ns.NoteUnit(_unit) end
-function ns.ResetRadar() end
-function ns.RadarStatus() return nil end
-function ns.RecordSighting(_name, _want, _guid) end
+function ns.RecordSighting(_name, _want) end
 function ns.ToggleMinimapButton() end
 function ns.ToggleBadge() end
 function ns.ClickHint() return "Click the |cffffd100sonar badge|r (or your keybind)" end
@@ -289,7 +322,7 @@ function ns.IsQuestWant(_want) return false end
 function ns.QuestNames() return {} end
 function ns.QuestTitlesText() return "" end
 function ns.LearnQuestName(_name, _want) return false end
-function ns.ResetQuests() end
+function ns.ResetQuests(_keepPause) end
 function ns.QuestDebug(_unit) end
 function ns.ClearQuests() end
 function ns.ToggleQuest(_id) ns.Print("Quest scanning isn't available.") end
@@ -420,12 +453,15 @@ function ns.WantedNames()
 end
 
 -- The names the badge macro targets: the wanted names, then names found for
--- tracked quests (Quests.lua).
+-- tracked quests (Quests.lua), then watched names (ns.Watch).
 function ns.MacroNames()
     local names = {}
     for _, n in ipairs(wanted) do names[#names + 1] = n end
     for _, n in ipairs(ns.QuestNames()) do
         if not tContains(names, n:lower()) then names[#names + 1] = n end
+    end
+    for w in pairs(watched) do
+        if not tContains(names, w) then names[#names + 1] = w end
     end
     return names
 end
@@ -453,8 +489,33 @@ local function WantedFor(name)
             return want
         end
     end
+    -- Exact only: a watched name is a whole NPC name from another addon, and
+    -- partial matching it would mark unrelated NPCs that contain it.
+    if watched[lower] then return lower end
     return nil
 end
+
+-- A watched name the player isn't also looking for: marked, not announced.
+local function OnlyWatched(want)
+    return watched[want] ~= nil and not tContains(wanted, want)
+end
+
+-- Everything the scan still looks for, for messages: rows, then watched names.
+local function LookingFor()
+    local names = {}
+    for _, w in ipairs(wanted) do names[#names + 1] = w end
+    for w, entry in pairs(watched) do
+        if not tContains(wanted, w) then names[#names + 1] = entry.name end
+    end
+    return names
+end
+
+-- Nothing for a running scan to look for. Quests.lua asks too, before it stops
+-- a scan whose quests are done: a watched name may be what it is running for.
+local function NothingLeft()
+    return #wanted == 0 and next(watched) == nil and not ns.HasQuests()
+end
+ns.NothingLeft = NothingLeft
 ns.WantedFor = WantedFor
 
 -- Returns the unit's display name when it is a living NPC we are looking for,
@@ -489,20 +550,47 @@ end
 --------------------------------------------------------------------------------
 -- Nameplate overlays. One per plate frame, reused as plates are recycled; the
 -- overlay is a child of the plate so it moves, scales and hides with it. It
--- shows the marker icon; the sonar ripple, or another effect the player chose,
--- is drawn by the Effects module through ns.NewPlateEffect.
+-- shows the marker icon (unless npcMarker is off); the sonar ripple, or another
+-- effect the player chose, is drawn by the Effects module through
+-- ns.NewPlateEffect, which has its own on/off. The overlay stays shown with the
+-- icon hidden: the effect is its child, and the ripple's marker rings centre on it.
 
 local MARKER_GAP = 2                       -- px between plate top and marker at height 0
 ns.MARKER_GAP = MARKER_GAP                 -- for the Effects tab's preview
 
--- The badge's sonar blue: the ripple and radar arrow colour for names without
--- their own marker. Shared with Effects.lua.
-ns.PING_COLOR = { 0.25, 0.70, 0.95 }
+-- Colours the player picks are saved as "RRGGBB" text: short, readable in the
+-- saved variables, and checkable at load. ns.HexColor turns one into the
+-- { r, g, b } effects take, always the same table for the same text: the
+-- ripple only re-tints its rings when the table changes (Tint in Effects.lua).
+local colorCache = {}
+function ns.IsHexColor(v)
+    return type(v) == "string" and v:match("^%x%x%x%x%x%x$") ~= nil
+end
+function ns.HexColor(hex)
+    if not ns.IsHexColor(hex) then return nil end
+    hex = hex:upper()
+    local c = colorCache[hex]
+    if not c then
+        c = { tonumber(hex:sub(1, 2), 16) / 255, tonumber(hex:sub(3, 4), 16) / 255,
+              tonumber(hex:sub(5, 6), 16) / 255 }
+        colorCache[hex] = c
+    end
+    return c
+end
+function ns.ToHex(r, g, b)
+    local function Byte(v) return math.max(0, math.min(255, math.floor(v * 255 + 0.5))) end
+    return ("%02X%02X%02X"):format(Byte(r), Byte(g), Byte(b))
+end
 
--- Colour for a wanted entry's rings and radar arrow: its marker's colour when
--- the name has a {tag}, else the sonar blue.
+-- The badge's sonar blue: the default effect colour, for NPCs (Effects.lua)
+-- and for objects of no known kind (Objects.lua).
+ns.PING_HEX = "40B3F2"
+ns.PING_COLOR = ns.HexColor(ns.PING_HEX)
+
+-- Colour of a wanted entry's own marker (a {tag} or the row's marker), or nil
+-- when it has none: the effect then uses the colour picked on the Effects tab.
 function ns.ColorFor(want)
-    return ICON_COLORS[wantedIcon[want]] or ns.PING_COLOR
+    return ICON_COLORS[wantedIcon[want]]
 end
 
 -- Provided by Effects.lua: returns the effect object for an overlay frame, with
@@ -559,6 +647,7 @@ local function ShowOverlay(unit, want, tapped)
         o.offset, o.size = offset, size
     end
     o.tex:SetTexture(ns.IconPath(ns.IconFor(want)))
+    o.tex:SetShown(ns.db.npcMarker)  -- off: a tapped match shows nothing at all
     o.tex:SetDesaturated(tapped)
     o:SetAlpha(tapped and TAPPED_ALPHA or 1)
     o:Show()
@@ -587,8 +676,7 @@ end
 
 -- Prints msg, shows it as a raid warning, plays `sound` (a SOUNDKIT key, or
 -- the default) and flashes the taskbar. Returns false without doing anything
--- inside the cooldown, so a pack of matches is one alert. Shared with the
--- radar.
+-- inside the cooldown, so a pack of matches is one alert.
 function ns.Announce(msg, sound)
     local now = GetTime()
     if now - lastAlertAt < ALERT_COOLDOWN then return false end
@@ -638,12 +726,19 @@ local function Alert(unit, name, want)
     if ns.IsQuestWant(want) then return AlertQuest(unit, name, want) end
     local guid = Clean(UnitGUID(unit))
     if guid and alerted[guid] then return end
+    if OnlyWatched(want) then
+        -- The module that asked (RareScanner) has alerted already. Noted in
+        -- `alerted` all the same, so CheckDeath sees it die.
+        if guid then alerted[guid] = want end
+        ns.RecordSighting(name, want)
+        return
+    end
     if not ns.Announce(("Found %s %s"):format(ns.IconString(ns.IconFor(want)), name),
             ns.SoundFor(want)) then
         return
     end
     if guid then alerted[guid] = want end
-    ns.RecordSighting(name, want, nil)
+    ns.RecordSighting(name, want)
 end
 
 -- An NPC we announced is now dead (you usually still have it targeted, or
@@ -654,32 +749,47 @@ local function CheckDeath(unit)
     local guid = Clean(UnitGUID(unit))
     local want = guid and alerted[guid]
     if not want or not Clean(UnitIsDead(unit)) then return false end
+    -- Watched names always end with the NPC; the player's own rows only with
+    -- the option on. A name that is both stays a row when the option is off.
+    local dropRow = ns.db.doneOnDeath and tContains(wanted, want)
+    if not (watched[want] or dropRow) then return false end
+    watched[want] = nil
+    if not dropRow then
+        if tContains(wanted, want) then return false end  -- the row still wants it
+        for g, w in pairs(alerted) do
+            if w == want then alerted[g] = nil end
+        end
+        ns.UpdateMarkButton()
+        if NothingLeft() then
+            ns.Stop()
+            return true
+        end
+        return false
+    end
     -- Forget every NPC found under this name, so a second corpse of the same
     -- name can't announce it again.
     for g, w in pairs(alerted) do
         if w == want then alerted[g] = nil end
     end
-    local removed = false
     for i, w in ipairs(wanted) do
-        if w == want then table.remove(wanted, i); removed = true; break end
+        if w == want then table.remove(wanted, i); break end
     end
-    if not removed then return false end
     wantedIcon[want] = nil
     wantedSound[want] = nil
     local name = Clean(UnitName(unit))
     name = type(name) == "string" and name or want
-    if #wanted == 0 and not ns.HasQuests() then
+    if NothingLeft() then
         ns.Print(("%s is dead. Nothing left to look for, scan stopped."):format(name))
         ns.Stop()
         return true
     end
-    if #wanted == 0 then
+    local left = LookingFor()
+    if #left == 0 then
         ns.Print(("%s is dead. Still looking for quest NPCs."):format(name))
     else
-        ns.Print(("%s is dead. Still looking for: %s"):format(name, table.concat(wanted, ", ")))
+        ns.Print(("%s is dead. Still looking for: %s"):format(name, table.concat(left, ", ")))
     end
     ns.UpdateMarkButton()
-    ns.RadarScan()
     return false
 end
 
@@ -705,13 +815,38 @@ local function PicksKey(picks)
 end
 local lastPicksKey = ""
 
+-- Drops watched names whose time is up. Returns true when that ended the scan.
+local function ExpireWatched()
+    local now, gone, said = GetTime(), {}, {}
+    for want, entry in pairs(watched) do
+        if now >= entry.untilT then gone[#gone + 1] = want end
+    end
+    if #gone == 0 then return false end
+    for _, want in ipairs(gone) do
+        -- Still one of the player's rows: it goes on being looked for, so say nothing.
+        if not tContains(wanted, want) then said[#said + 1] = watched[want].name end
+        watched[want] = nil
+    end
+    ns.UpdateMarkButton()
+    if #said == 0 then return false end
+    gone = said
+    if NothingLeft() then
+        ns.Print(("Stopped looking for %s; nothing left, scan stopped."):format(table.concat(gone, ", ")))
+        ns.Stop()
+        return true
+    end
+    ns.Print(("Stopped looking for %s."):format(table.concat(gone, ", ")))
+    return false
+end
+
 local function Scan()
     if not ns.scanning then return end
+    if next(watched) and ExpireWatched() then return end
     local firstName, firstWant, firstIsObject, sawHidden, tappedName, tappedWant
     local picks = {}
 
     for _, unit in ipairs(UNITS) do
-        if ns.db.doneOnDeath and next(alerted) and CheckDeath(unit) then return end
+        if next(alerted) and CheckDeath(unit) then return end
         local name, want = Match(unit)
         if name then
             local tapped = SkipTapped(unit)
@@ -731,9 +866,6 @@ local function Scan()
                 if not firstName or (firstIsObject and not isObject) then
                     firstName, firstWant, firstIsObject = name, want, isObject
                 end
-                -- Level and model info is kept for named rares; quest packs
-                -- would only fill the saved variables.
-                if not isObject and not ns.IsQuestWant(want) then ns.NoteUnit(unit) end
                 Alert(unit, name, want)
             end
         elseif want then
@@ -751,7 +883,6 @@ local function Scan()
         ns.UpdateMarkButton()
     end
     ns.QuestPassDone()
-    ns.RadarTick()
 
     -- The badge lights up only for something a click can target.
     local found = firstName ~= nil and not firstIsObject
@@ -778,7 +909,7 @@ local function Scan()
         ns.SetStatus("|cffff8000NPC names are hidden from addons here,|r so no auto-detect. "
             .. ns.ClickHint() .. " to find and mark the NPC anyway.")
     else
-        ns.SetStatus(ns.RadarStatus() or "Searching...")
+        ns.SetStatus("Searching...")
     end
 end
 
@@ -843,16 +974,19 @@ end
 --------------------------------------------------------------------------------
 
 -- `text` (from /npcsonar <names>) replaces the rows; without it the rows in
--- the window are used. `questsOnly` (the automatic quest scan starting by
--- itself) leaves the rows out, and warns about nameplate settings only on
--- the first such start of the session.
+-- the window are used. `questsOnly` (a scan started by a module, not the
+-- player: the automatic quest scan, or ns.Watch) leaves the rows out, and
+-- warns about nameplate settings only on the first such start of the session.
+-- `keepPause` (ns.Watch) leaves a paused automatic quest scan paused: the
+-- player stopped it, and a RareScanner find shouldn't bring it back.
+-- Watched names carry over either way.
 local warnedPlates = false
-function ns.Start(text, questsOnly)
+function ns.Start(text, questsOnly, keepPause)
     if text then ns.db.npcs = ns.ParseRows(text) end
     wanted, wantedIcon, wantedSound = ReadRows(questsOnly and {} or ns.db.npcs)
-    ns.ResetQuests()
+    ns.ResetQuests(keepPause)
     wipe(alertedQuest)
-    if #wanted == 0 and not ns.HasQuests() then
+    if NothingLeft() then
         ns.Print("Enter an NPC name first.")
         ns.SetStatus("Enter an NPC name first.")
         return false
@@ -865,7 +999,6 @@ function ns.Start(text, questsOnly)
     HideOverlays(false)
     if not ticker then ticker = C_Timer.NewTicker(SCAN_INTERVAL, Scan) end
     ns.UpdatePinning()
-    ns.ResetRadar()
     if not (questsOnly and warnedPlates) then WarnIfPlatesOff() end
     warnedPlates = true
     ns.SetStatus("Searching...")
@@ -883,10 +1016,10 @@ end
 function ns.Stop(byPlayer)
     if byPlayer then ns.PauseAutoQuests() end
     ns.scanning = false
+    wipe(watched)
     ns.platePicks, lastPicksKey = {}, ""
     if ticker then ticker:Cancel(); ticker = nil end
     ns.UpdatePinning()
-    ns.RadarScan()  -- hides the arrow now that nothing is scanning
     HideOverlays(false)
     ns.SetStatus("Stopped.")
     ns.Refresh()
@@ -899,6 +1032,36 @@ end
 function ns.Rescan()
     Scan()
     ns.UpdateMarkButton()
+end
+
+-- Asks the scan to mark NPCs named `name` for `seconds`, without announcing
+-- them: for finds another addon has already announced (RareScannerLink.lua).
+-- Starts a scan without the player's rows when none is running. `replace`
+-- forgets the other watched names first. Dropped on death (whatever the
+-- "Stop looking once it dies" option says), on expiry, or on Stop.
+function ns.Watch(name, seconds, replace)
+    name = Clean(name)
+    if type(name) ~= "string" then return end
+    name = strtrim(name)
+    if name == "" then return end
+    if replace then wipe(watched) end
+    watched[name:lower()] = { untilT = GetTime() + seconds, name = name }
+    if ns.scanning then
+        ns.UpdateMarkButton()
+        Scan()
+    else
+        ns.Start(nil, true, true)
+    end
+end
+
+-- Forgets every watched name (the module that asked was switched off). Stops
+-- a scan that was running only for them.
+function ns.Unwatch()
+    if next(watched) == nil then return end
+    wipe(watched)
+    if not ns.scanning then return end
+    ns.UpdateMarkButton()
+    if NothingLeft() then ns.Stop() end
 end
 
 -- Called when a row's marker or sound changes in the window. A running scan
@@ -963,12 +1126,16 @@ events:SetScript("OnEvent", function(self, event, arg1)
         if NpcSonarDB.questMode ~= nil and not tContains(ns.QUEST_MODES, NpcSonarDB.questMode) then
             NpcSonarDB.questMode = nil
         end
+        for _, fn in ipairs(migrations) do fn(NpcSonarDB) end
         for k, v in pairs(DEFAULTS) do
             if NpcSonarDB[k] == nil then NpcSonarDB[k] = v end
         end
         for k, def in pairs(moduleSettings) do
             local v = NpcSonarDB[k]
-            if v == nil or (def.allowed and not tContains(def.allowed, v)) then
+            local ok = not def.allowed
+                or (type(def.allowed) == "function" and def.allowed(v))
+                or (type(def.allowed) == "table" and tContains(def.allowed, v))
+            if v == nil or not ok then
                 NpcSonarDB[k] = def.default
             end
         end

@@ -6,15 +6,17 @@
 --
 -- The NPCs to look for are rows (NpcSonarDB.npcs): a name box, a marker
 -- button, a sound button and a remove button each. A row's marker and sound
--- start as "Default", which follows the default marker tiles and default
--- sound further down. Rows can be added up to MAX_ROWS; everything below
+-- start as "Default", which follows the default marker (Marker tab) and the
+-- default sound (Sound tab). Rows can be added up to MAX_ROWS; everything below
 -- them sits in one frame that moves down as rows are added, and the window's
 -- height follows.
 --
 -- The window has tabs: its own Scan tab (everything above), then any tab a
--- module registered with ns.RegisterTab (e.g. Effects.lua), each on its own
--- page. The Start/Stop buttons sit under every tab. With no registered tabs
--- the tab bar is left out.
+-- module registered with ns.RegisterTab (Marker, Effects, Sound, Objects), each
+-- on its own page. The Scan tab is only about which NPCs to find and how to
+-- track and target them; how a match is pointed out (marker, effect, sound) is
+-- on the other tabs. The Start/Stop buttons sit under every tab. With no
+-- registered tabs the tab bar is left out.
 --------------------------------------------------------------------------------
 
 local ADDON, ns = ...
@@ -27,12 +29,12 @@ local MAX_ROWS = ns.MAX_NPCS
 local SPEAKER = "Interface\\AddOns\\NpcSonar\\Media\\speaker"  -- from assets/make_speaker.py
 
 local frame, rowsArea, addBtn, startBtn, stopBtn, statusText, stateText, stateDot
-local partialToggle, friendlyToggle, pinToggle, deathToggle, tapToggle, radarToggle, waypointToggle, badgeToggle, keyBtn, questLabel, soundLabel, listLabel
+local partialToggle, friendlyToggle, pinToggle, deathToggle, tapToggle, badgeToggle, keyBtn, questLabel, listLabel
 local tabs = {}         -- { title, page, button, height, build, refresh }; tabs[1] is Scan
 local activeTab = 1
 local contentTop        -- y of the first content line, below the header and tab bar
 local rowsHeight = 0
-local tiles = {}
+local optionToggles = {}  -- { toggle, key } for options modules added (ns.scanOptions)
 local rows = {}         -- row widgets, reused; rows[i] shows ns.db.npcs[i]
 
 local keyCapturing = false  -- the Badge key button is waiting for a key press
@@ -53,12 +55,7 @@ local function Npcs()
     return ns.db.npcs
 end
 
-local function SoundLabel(key)
-    for _, s in ipairs(ns.SoundChoices()) do
-        if s.key == key then return s.label end
-    end
-    return "None"
-end
+local SoundLabel = ns.SoundLabel
 
 local function UpdateListLabel()
     if not listLabel then return end
@@ -70,13 +67,6 @@ local function UpdateListLabel()
         listLabel:SetText(#ns.ListNames() > 0 and "(unsaved)" or "(none saved)")
         listLabel:SetTextColor(unpack(C.muted))
     end
-end
-
-local function PaintTile(t)
-    local selected = t.index == ns.db.icon
-    t:SetBackdropColor(unpack(t.hovered and C.hover or C.panel))
-    t:SetBackdropBorderColor(unpack(selected and C.accent or C.border))
-    t.icon:SetAlpha((selected or t.hovered) and 1 or 0.55)
 end
 
 --------------------------------------------------------------------------------
@@ -175,7 +165,7 @@ local function MarkerEntries(i)
             onClick = function() row.icon = nil; RowChanged() end,
         },
     }
-    for icon = 8, 1, -1 do  -- skull first, as in the tiles
+    for icon = 8, 1, -1 do  -- skull first, as in the Marker tab's tiles
         list[#list + 1] = {
             label = ns.ICON_NAMES[icon],
             icon = ns.IconPath(icon),
@@ -339,6 +329,20 @@ local function SelectTab(i)
     UpdateHeight()
 end
 
+-- Pins the window by its top-left corner, so a change of height (another tab,
+-- added rows) grows or shrinks it downward and the tab bar stays put. The
+-- client's own anchor after a drag, or the first-open CENTER, would move the
+-- top instead. Needs a laid-out frame: GetLeft/GetTop are nil before the first
+-- show, and then nothing changes. Offsets are in the window's own scale, the
+-- same space GetLeft/GetTop answer in.
+local function AnchorTopLeft()
+    local left, top = frame:GetLeft(), frame:GetTop()
+    if not (left and top) then return end
+    frame:ClearAllPoints()
+    frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+    ns.db.point = { "TOPLEFT", "BOTTOMLEFT", left, top }
+end
+
 --------------------------------------------------------------------------------
 
 local function Build()
@@ -371,8 +375,7 @@ local function Build()
     header:SetScript("OnDragStart", function() frame:StartMoving() end)
     header:SetScript("OnDragStop", function()
         frame:StopMovingOrSizing()
-        local p, _, rp, x, y = frame:GetPoint()
-        ns.db.point = { p, rp, x, y }
+        AnchorTopLeft()
     end)
 
     local logo = header:CreateTexture(nil, "ARTWORK")
@@ -550,42 +553,6 @@ local function Build()
         ns.Refresh()
     end)
 
-    -- Marker tiles -------------------------------------------------------------
-    local markCap = S.Caption(lower, "Default marker")
-    markCap:SetPoint("TOPLEFT", 0, Row(14))
-
-    local tileSize, gap = 32, 5
-    local tilesY = Row(tileSize, 14)
-    for slot = 1, 8 do
-        local i = 9 - slot -- skull first
-        local t = CreateFrame("Button", nil, lower, "BackdropTemplate")
-        t:SetSize(tileSize, tileSize)
-        t:SetPoint("TOPLEFT", (slot - 1) * (tileSize + gap), tilesY)
-        t.index = i
-        S.Backdrop(t, C.panel)
-        t.icon = t:CreateTexture(nil, "ARTWORK")
-        t.icon:SetPoint("TOPLEFT", 5, -5)
-        t.icon:SetPoint("BOTTOMRIGHT", -5, 5)
-        t.icon:SetTexture(ns.IconPath(i))
-        t:SetScript("OnClick", function()
-            ns.db.icon = i
-            ns.Refresh()
-            ns.Rescan()
-        end)
-        t:SetScript("OnEnter", function(self)
-            self.hovered = true; PaintTile(self)
-            GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:SetText(ns.ICON_NAMES[i])
-            GameTooltip:AddLine("For NPCs whose marker is Default", 0.7, 0.7, 0.7)
-            GameTooltip:Show()
-        end)
-        t:SetScript("OnLeave", function(self)
-            self.hovered = false; PaintTile(self)
-            GameTooltip:Hide()
-        end)
-        tiles[i] = t
-    end
-
     -- Options ------------------------------------------------------------------
     partialToggle = S.Toggle(lower, "Partial name match", function(on)
         ns.db.partial = on
@@ -630,22 +597,20 @@ local function Build()
         .. "targets an untagged one instead, or nothing. In combat the badge\n"
         .. "goes back to targeting by name and may pick a tagged one.")
 
-    radarToggle = S.Toggle(lower, "Track rares on the minimap with an arrow", function(on)
-        ns.db.radar = on
-        ns.RadarScan()
-    end)
-    radarToggle:SetPoint("TOPLEFT", 0, Row(18, 6))
-    Tooltip(radarToggle, "Rares and other special NPCs show on the minimap long before\n"
-        .. "they get a nameplate. When one matches, you are alerted and an\n"
-        .. "arrow points at it with the distance. Drag the arrow to move it.\n"
-        .. "Inside instances it can only alert, without the arrow.")
-
-    waypointToggle = S.Toggle(lower, "Set a map waypoint on rares it finds", function(on)
-        ns.db.waypoint = on
-    end)
-    waypointToggle:SetPoint("TOPLEFT", 0, Row(18, 6))
-    Tooltip(waypointToggle, "When the radar detects a match, put a map waypoint on it.\n"
-        .. "A waypoint you placed yourself is left alone.")
+    -- Options modules added (ns.RegisterScanOption), in registration order.
+    -- One whose `available` says no when the window is built (its other addon
+    -- isn't loaded) is left out rather than shown doing nothing.
+    for _, def in ipairs(ns.scanOptions) do
+        if not def.available or def.available() then
+            local t = S.Toggle(lower, def.text, function(on)
+                ns.db[def.key] = on
+                if def.onChange then def.onChange(on) end
+            end)
+            t:SetPoint("TOPLEFT", 0, Row(18, 6))
+            if def.tooltip then Tooltip(t, def.tooltip) end
+            optionToggles[#optionToggles + 1] = { toggle = t, key = def.key }
+        end
+    end
 
     badgeToggle = S.Toggle(lower, "Show the sonar badge", function(on)
         ns.SetBadgeShown(on)
@@ -735,50 +700,6 @@ local function Build()
     questLess:SetScript("OnClick", function() QuestStep(-1) end)
     questMore:SetScript("OnClick", function() QuestStep(1) end)
 
-    -- Default sound: < name > stepper. Every step plays the sound so you hear
-    -- what you picked; clicking the name plays it again.
-    local soundCap = S.Caption(lower, "Default sound")
-    soundCap:SetPoint("TOPLEFT", 0, Row(14))
-
-    local soundY = Row(26, 12)
-    local prevBtn = S.Button(lower, "<", 28, 26)
-    prevBtn:SetPoint("TOPLEFT", 0, soundY)
-    local nextBtn = S.Button(lower, ">", 28, 26)
-    nextBtn:SetPoint("TOPRIGHT", 0, soundY)
-
-    local soundBox = CreateFrame("Button", nil, lower, "BackdropTemplate")
-    soundBox:SetPoint("TOPLEFT", prevBtn, "TOPRIGHT", 4, 0)
-    soundBox:SetPoint("BOTTOMRIGHT", nextBtn, "BOTTOMLEFT", -4, 0)
-    S.Backdrop(soundBox, C.panel)
-    soundLabel = S.Font(soundBox, 12, C.text)
-    soundLabel:SetPoint("CENTER")
-    soundBox:SetScript("OnClick", function() ns.PlayAlertSound() end)
-    soundBox:SetScript("OnEnter", function(self)
-        self:SetBackdropBorderColor(unpack(C.accent))
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Click to preview")
-        GameTooltip:AddLine("For NPCs whose sound is Default", 0.7, 0.7, 0.7)
-        GameTooltip:Show()
-    end)
-    soundBox:SetScript("OnLeave", function(self)
-        self:SetBackdropBorderColor(unpack(C.border))
-        GameTooltip:Hide()
-    end)
-
-    local function Step(delta)
-        local list = ns.SoundChoices()
-        local at = 1
-        for i, s in ipairs(list) do
-            if s.key == ns.db.sound then at = i end
-        end
-        local pick = list[(at - 1 + delta) % #list + 1]
-        ns.db.sound = pick.key
-        ns.PlayAlertSound()
-        ns.Refresh()
-    end
-    prevBtn:SetScript("OnClick", function() Step(-1) end)
-    nextBtn:SetScript("OnClick", function() Step(1) end)
-
     -- Status -------------------------------------------------------------------
     -- Three lines at 11pt: the "Found" line plus a hint that wraps once.
     local statusY = Row(60, 12)
@@ -859,14 +780,12 @@ function ns.Refresh()
     end
     addBtn:SetEnabled(#npcs < MAX_ROWS)
 
-    for _, t in pairs(tiles) do PaintTile(t) end
     partialToggle:SetChecked(ns.db.partial)
     friendlyToggle:SetChecked(ns.db.friendlyPlates)
     pinToggle:SetChecked(ns.db.pinTarget)
     deathToggle:SetChecked(ns.db.doneOnDeath)
     tapToggle:SetChecked(ns.db.skipTapped)
-    radarToggle:SetChecked(ns.db.radar)
-    waypointToggle:SetChecked(ns.db.waypoint)
+    for _, o in ipairs(optionToggles) do o.toggle:SetChecked(ns.db[o.key]) end
     badgeToggle:SetChecked(ns.db.badge)
     if not keyCapturing then
         local key = ns.BadgeKey and ns.BadgeKey()
@@ -880,8 +799,6 @@ function ns.Refresh()
         questLabel:SetTextColor(unpack(ns.db.questMode == "off" and C.muted or C.text))
     end
     UpdateListLabel()
-    soundLabel:SetText(SoundLabel(ns.db.sound))
-    soundLabel:SetTextColor(unpack(ns.db.sound == "NONE" and C.muted or C.text))
     for i = 2, #tabs do
         if tabs[i].refresh then tabs[i].refresh() end
     end
@@ -894,4 +811,12 @@ function ns.ToggleWindow()
     if not frame then Build() end
     frame:SetShown(not frame:IsShown())
     ns.Refresh()
+    -- A window saved before this (anchored by whatever the client chose) or
+    -- opened at CENTER is converted once, on a show. Not on every show: a window
+    -- pushed up by the screen clamp (a tall tab near the bottom) would save
+    -- that push and sit higher from then on. Drag stop saves the rest.
+    local pt = ns.db.point
+    if frame:IsShown() and not (pt and pt[1] == "TOPLEFT" and pt[2] == "BOTTOMLEFT") then
+        AnchorTopLeft()
+    end
 end

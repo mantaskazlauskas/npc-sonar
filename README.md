@@ -27,8 +27,8 @@ alerts you. It's meant for quests where the mob you need patrols.
   empty row.
 - **Marker and sound per NPC:** each row has a marker button and a sound
   button that open a small menu. **Default** follows the **Default marker**
-  tiles and **Default sound** below. NPCs with their own marker get ping rings
-  and a radar arrow in that marker's colour. A marker can also be typed after a
+  on the Marker tab and the **Default sound** on the Sound tab. NPCs with their own marker get effects
+  in that marker's colour. A marker can also be typed after a
   name, as in chat: `Grimtooth {skull}` (also `{rt1}`–`{rt8}`), which is how
   `/npcsonar Grimtooth {skull}, Shade of Ashar` sets them. Changing a marker or
   sound applies to a running scan at once; changed names need **Restart scan**.
@@ -51,27 +51,35 @@ alerts you. It's meant for quests where the mob you need patrols.
   in combat the badge targets by name and may pick a tagged one.
 - When a match is found, you get a chat line, an on-screen raid-warning
   message, a sound, and a taskbar flash if the game isn't focused.
-- **Radar (Track rares on the minimap with an arrow):** matching minimap
-  vignettes (rares, special NPCs) are announced from far away, and a draggable
-  arrow points at the nearest one with its distance, a small turning model of
-  the NPC and its level (known once you've seen that NPC up close; `??` until
-  then, and on Retail scaled rares show your level). With **Set a map waypoint
-  on rares it finds**, a waypoint is dropped on it too, unless you have placed
-  your own. Inside instances there are no positions, so it can only alert,
-  with no arrow or waypoint. Classic clients without minimap vignettes get
-  nothing from it.
+- **Mark rares RareScanner finds** (shown when [RareScanner](https://www.curseforge.com/wow/addons/rarescanner)
+  is loaded; on by default): when RareScanner announces a rare, treasure or
+  event, NPC Sonar looks for it too and marks it once its nameplate is in
+  range, without a second alert. If no scan is running it starts one, without
+  your NPC rows. The name goes after 15 minutes, when the NPC dies, when
+  RareScanner announces something in another zone, or when you press Stop.
+  Spotting rares from far away is left to RareScanner; NPC Sonar's own minimap
+  radar was removed in 1.9.0.
 - **Sightings:** where and when each name was last seen is kept between
   sessions. **Waypoint**, **Share** (group chat, or guild when solo) and
   **Log** act on them; also `/npcsonar waypoint|share|log`.
-- **Default sound** picks the sound for NPCs whose sound is Default. Use the arrows to step through the game's alert sounds (each one plays as you pick it), click the name to hear it again, or choose **None**. Only sounds your client has are listed.
-- **Effects tab** (next to **Scan** at the top of the window) sets up the effect on matching NPCs and the marker, with a live preview:
-  - **Effect on NPCs**: the sonar ripple (default), or any of the other effects [world objects](#world-objects) can have, such as the sniper scope or the target lock. Those sit on the NPC, below its nameplate; **Effect height** moves them up or down, since the game floats nameplates higher above some NPCs than others.
-  - **Ripple around** (sonar ripple only): **Health bar** (rings spread out from the nameplate's health bar; this works with Blizzard's nameplates and with EllesmereUI, Plater, ElvUI and Kui nameplates; plates where no health bar is found, such as name-only friendly plates, get rings around the marker instead), **Marker** (rings behind the marker icon) or **Off**.
-  - **Effect size** (50%–250%), **Speed** (50%–200%), **Rings** in flight at once (1–4), **Brightness** (30%–100%) and **Line thickness** of the health-bar rings (1–4 px).
-  - **Colour effect by the NPC's own marker**: names with their own `{tag}` get the effect in that marker's colour; off, every effect is sonar blue.
+The window has five tabs. **Scan** (everything above) is about which NPCs to
+find and how to track and target them. The others set up how a match is
+pointed out:
+
+- **Marker tab**:
+  - **Show a marker over matching NPCs** (on by default). Turn it off and turn the effect on for an effect without the marker; keep both on for both. An NPC tagged by other players gets no effect, so with the marker off it shows nothing.
+  - **Default marker**: the eight tiles pick the marker for NPCs whose marker is Default. The badge puts this marker on the NPC too, whether or not it shows over the nameplate.
   - **Marker size** (50%–200%) and **Marker height**, which moves the marker down (to −20 px) or up (to +60 px) from its default spot just above the nameplate, for example to clear buffs and debuffs shown there.
+- **Effects tab** sets up the effect on matching NPCs, with a live preview:
+  - **Show an effect on matching NPCs** (on by default). Off, they get the marker only.
+  - **Effect on NPCs**: the sonar ripple (default), or any of the other effects [world objects](#world-objects) can have, such as the sniper scope or the target lock. Those sit on the NPC, below its nameplate; **Effect height** moves them up or down, since the game floats nameplates higher above some NPCs than others.
+  - **Ripple around** (sonar ripple only): **Health bar** (rings spread out from the nameplate's health bar; this works with Blizzard's nameplates and with EllesmereUI, Plater, ElvUI and Kui nameplates; plates where no health bar is found, such as name-only friendly plates, get rings around the marker instead) or **Marker** (rings behind the marker icon, or where it would be when the marker is off).
+  - **Effect size** (50%–250%), **Speed** (50%–200%), **Rings** in flight at once (1–4), **Brightness** (30%–100%) and **Line thickness** of the health-bar rings (1–4 px).
+  - **Effect colour**: click the swatch to pick any colour in the game's colour picker (sonar blue by default). Changes show at once, and Cancel in the picker puts the old colour back.
+  - **Colour effect by the NPC's own marker**: names with their own `{tag}` get the effect in that marker's colour; off, every effect is in the colour above.
   - **Reset effect to defaults** puts the effect settings back. Marked plates pick up every change within a moment.
 
+- **Sound tab**: **Default sound** picks the sound for NPCs whose sound is Default. Use the arrows to step through the game's alert sounds (each one plays as you pick it), click the name to hear it again, or choose **None**. Only sounds your client has are listed.
 - **Objects tab**: **Mark interactables (off: none are marked)** puts an effect on ore,
   herbs, chests, quest objects and other things you can click (on by default; also `/npcsonar objects on|off`). See [World objects](#world-objects).
 
@@ -124,8 +132,8 @@ can point at an NPC: target, mouseover, focus and `nameplate1`–`nameplate40`.
 It checks every 0.3 s and also whenever a nameplate appears. This means:
 
 - An NPC is found only once it's within nameplate range (about 40–60 yd) or you
-  mouse over it. It doesn't search the whole zone. The exception is NPCs with
-  a minimap vignette (rares and the like), which the radar sees much further out.
+  mouse over it. It doesn't search the whole zone. For rares from further out,
+  use RareScanner: NPC Sonar picks up what it announces (see above).
 - **Enemy nameplates must be on** (press V). Friendly NPC nameplates are a
   separate, per-character setting (`nameplateShowFriendlyNPCs`) that is off
   by default; **Show friendly NPC nameplates while scanning** turns it on for
@@ -162,7 +170,6 @@ under it is still open. So:
 - The sonar badge targets by name, so it learns the names of the quest's NPCs
   as the scan finds them. Until one has been seen, a click only marks your
   current target.
-- The radar doesn't apply: minimap icons don't say which quest they belong to.
 - Clients without `C_TooltipInfo` (older Classic) don't get the button.
 
 ### Automatic quest scan
@@ -190,18 +197,26 @@ and no objects are marked this way.
 
 - The game points out one object at a time, and only near you, so this doesn't
   show every ore vein in the area.
-- **Effect** picks one of ten: sonar ripple, bouncing arrow, falling chevrons,
-  sniper scope, target lock, radar sweep, light beam, sparkles, pulsing glow or
-  orbiting lights. The tab shows a live preview. The arrow, chevrons, scope and
-  target lock are the easiest to see on snow and sand.
-- Quest objects are yellow, ore orange, herbs green, chests and other loot
-  purple, and anything else sonar blue. **Colour by kind of object** off
-  makes them all blue.
+- Each kind of object has its own settings: **Quest** objects, **Herbs**,
+  **Ore**, **Loot** (chests and the like) and **Other** (anything the game's
+  cursor doesn't place). Pick a kind with the buttons under **Settings for**,
+  then set:
+  - **Mark …**: on or off for that kind (all on by default).
+  - **Effect**: one of ten: sonar ripple, bouncing arrow, falling chevrons,
+    sniper scope, target lock, radar sweep, light beam, sparkles, pulsing glow
+    or orbiting lights. The arrow, chevrons, scope and target lock are the
+    easiest to see on snow and sand.
+  - **Colour**: click the swatch to pick any colour. By default quest objects
+    are yellow, herbs green, ore orange, loot purple and other objects sonar
+    blue.
+  - **Reset this kind** puts that kind back to on, the sonar ripple and its
+    default colour.
+  The live preview shows the chosen kind.
 - **Height** moves the effect up or down. The game floats its marker higher
   above some objects (books, for example) than others, so stand next to one and
   step until it fits.
-- **Size** is on the Objects tab. Speed and brightness are shared with the
-  Effects tab.
+- **Size** and **Height** apply to all kinds. Speed and brightness are shared
+  with the Effects tab.
 - While on, it changes the game's soft-targeting settings: the Interact key
   works, and picks things up to 30 yd away in any direction, where the object
   allows it. Yours are put back when you turn it off and at logout.

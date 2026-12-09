@@ -9,9 +9,11 @@
 -- moves on as you do. Any other object plate the client shows with an
 -- interact cursor is marked too.
 --
--- It doesn't need a scan running: it is on whenever its setting is. What is
--- drawn is one of the registered effects (ns.effectStyles: the ripple from
--- Effects.lua, the rest from EffectStyles.lua); with none, nothing is.
+-- It doesn't need a scan running: it is on whenever its setting is. Each kind
+-- of object (quest object, herb, ore, chest or loot, anything else) has its
+-- own on/off, effect and colour. What is drawn is one of the registered
+-- effects (ns.effectStyles: the ripple from Effects.lua, the rest from
+-- EffectStyles.lua); with none, nothing is.
 -- Removing this file from the .toc removes the feature, its tab and its
 -- command. Details: docs/world-objects.md.
 --------------------------------------------------------------------------------
@@ -30,9 +32,47 @@ for v = -200, 60, 10 do OFFSETS[#OFFSETS + 1] = v end
 ns.RegisterSetting("markObjects", true, { true, false })
 ns.RegisterSetting("objectScale", 1.5, SCALES)
 ns.RegisterSetting("objectOffset", 0, OFFSETS)
-ns.RegisterSetting("objectColors", true, { true, false })
--- An effect's id. Not checked at load: ns.EffectStyle falls back when it is gone.
-ns.RegisterSetting("objectEffect", "ripple")
+
+-- The kinds, in the order the tab shows them. `color` is the default, as
+-- "RRGGBB"; "other" is everything KindOf can't place, in the sonar blue.
+local KINDS = {
+    { id = "quest", tab = "Quest", label = "quest objects", color = "FFD933",
+      icon = "Interface\\Icons\\INV_Misc_Note_01" },
+    { id = "herb",  tab = "Herbs", label = "herbs",         color = "59F259",
+      icon = "Interface\\Icons\\INV_Misc_Herb_10" },
+    { id = "ore",   tab = "Ore",   label = "ore",           color = "FF8C33",
+      icon = "Interface\\Icons\\INV_Ore_Copper_01" },
+    { id = "loot",  tab = "Loot",  label = "chests and loot", color = "CC73FF",
+      icon = "Interface\\Icons\\INV_Box_01" },
+    { id = "other", tab = "Other", label = "other objects", color = ns.PING_HEX,
+      icon = "Interface\\Icons\\INV_Misc_QuestionMark" },
+}
+local KIND_BY_ID = {}
+for _, k in ipairs(KINDS) do KIND_BY_ID[k.id] = k end
+
+-- Flat keys ("objectOreOn", "objectOreEffect", "objectOreColor"), so Core's
+-- fill-and-check at load covers them like any other setting.
+local function Key(kind, what)
+    return "object" .. kind:sub(1, 1):upper() .. kind:sub(2) .. what
+end
+for _, k in ipairs(KINDS) do
+    ns.RegisterSetting(Key(k.id, "On"), true, { true, false })
+    -- An effect's id. Not checked at load: ns.EffectStyle falls back when it is gone.
+    ns.RegisterSetting(Key(k.id, "Effect"), "ripple")
+    ns.RegisterSetting(Key(k.id, "Color"), k.color, ns.IsHexColor)
+end
+
+-- Until 1.9.0 every kind shared one effect (objectEffect) and "Colour by kind
+-- of object" (objectColors) could turn the kind colours off, leaving all
+-- blue. Both carry over to every kind, unless one already has its own.
+ns.RegisterMigration(function(db)
+    for _, k in ipairs(KINDS) do
+        local effect, color = Key(k.id, "Effect"), Key(k.id, "Color")
+        if db.objectEffect ~= nil and db[effect] == nil then db[effect] = db.objectEffect end
+        if db.objectColors == false and db[color] == nil then db[color] = ns.PING_HEX end
+    end
+    db.objectEffect, db.objectColors = nil, nil
+end)
 
 -- With a controller connected the game runs its own interact target, and
 -- settings changed by an addon make its gamepad bar raise "action blocked"
@@ -83,22 +123,21 @@ local function SetGate(open)
     ns.UpdatePinning()
 end
 
+local KindOn  -- defined below, with the kinds' cursors
+
+-- A kind switched off must get no plate either: open, the client would show
+-- its own bare plate (a name or icon) on it with no effect.
 local function UpdateGate()
-    SetGate(ns.db.markObjects and not InCombatLockdown() and ns.IsGameObject("softinteract"))
+    SetGate(ns.db.markObjects and not InCombatLockdown() and ns.IsGameObject("softinteract")
+        and KindOn("softinteract"))
 end
 
 --------------------------------------------------------------------------------
--- What kind of object it is, for the colour. No API says; the cursor the
--- client would show over it does. Depending on the client the cursor comes
--- back as an atlas name ("Crosshair_Mine_64"), a file path or a bare file ID.
--- An unknown one gets the sonar blue, never nothing.
+-- What kind of object it is (KINDS). No API says; the cursor the client would
+-- show over it does. Depending on the client the cursor comes back as an atlas
+-- name ("Crosshair_Mine_64"), a file path or a bare file ID. An unknown one is
+-- "other", never nothing.
 
-local COLORS = {
-    quest = { 1.00, 0.85, 0.20 },
-    ore   = { 1.00, 0.55, 0.20 },
-    herb  = { 0.35, 0.95, 0.35 },
-    loot  = { 0.80, 0.45, 1.00 },
-}
 local CURSORS = {  -- lower-case text found in the cursor's name -> kind, first match wins
     { "quest", "quest" },
     { "gather", "herb" },
@@ -151,7 +190,13 @@ local function KindOf(unit, atlas, file)
     for _, c in ipairs(CURSORS) do
         if text:find(c[1], 1, true) then return c[2] end
     end
-    return nil
+    return "other"
+end
+
+-- Whether the unit's kind is switched on (assigns the local declared above UpdateGate).
+function KindOn(unit)
+    local _, atlas, file = CursorOf(unit)
+    return ns.db[Key(KindOf(unit, atlas, file), "On")] == true
 end
 
 --------------------------------------------------------------------------------
@@ -164,8 +209,9 @@ local BASE_SIZE = 24    -- px at 100%: a ripple ring before it grows
 local DROP      = 45
 local TICK      = 0.3   -- catches what has no event: scan marks, quest progress
 
-local function PlayOn(holder, color)
-    ns.PlayEffect(holder, ns.db.objectEffect, BASE_SIZE * ns.db.objectScale, color)
+local function PlayOn(holder, kind)
+    ns.PlayEffect(holder, ns.db[Key(kind, "Effect")], BASE_SIZE * ns.db.objectScale,
+        ns.HexColor(ns.db[Key(kind, "Color")]))
 end
 
 local holders = {}
@@ -198,13 +244,14 @@ local function ShowOn(unit)
     -- Some objects have plates only to show a widget (a progress bar, say);
     -- they have no cursor and aren't the interact target.
     if not has and not ns.Clean(UnitIsUnit(unit, "softinteract")) then return end
+    local kind = KindOf(unit, atlas, file)
+    if not ns.db[Key(kind, "On")] then return end
     local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
     if not ok or not plate or ns.IsPlateRippling(plate) then return end
     local h = HolderFor(plate)
     if not h or h.used then return end  -- used: seen under its other unit
-    local color = ns.db.objectColors and COLORS[KindOf(unit, atlas, file)] or ns.PING_COLOR
     PlaceHolder(h, plate)
-    PlayOn(h, color)
+    PlayOn(h, kind)
     h.used = true
 end
 
@@ -314,7 +361,11 @@ end)
 -- Accepted: a box that fits them would be mostly empty for the rest.
 local PREVIEW_H    = 200
 local PREVIEW_DROP = 20    -- below the middle: most effects reach up from the object
-local onToggle, colorToggle, effectStepper, sizeStepper, heightStepper, preview
+local onToggle, kindButtons, kindToggle, effectStepper, colorSwatch, sizeStepper, heightStepper
+local preview, previewIcon
+local editing = "ore"      -- the kind the tab's per-kind controls show; not saved
+
+local function Editing() return KIND_BY_ID[editing] end
 
 local function Build(page, width)
     local y = 0
@@ -327,31 +378,75 @@ local function Build(page, width)
         .. "picks things further away and beside you) and puts yours back\n"
         .. "when you turn it off. Not while a controller is connected.\n"
         .. "Off, the effect below only shows in the preview.")
-    y = y - 18 - 8
+    y = y - 18 - 14
 
-    colorToggle = S.Toggle(page, "Colour by kind of object", function(on)
-        ns.db.objectColors = on
+    -- One button per kind; the controls under them are for the chosen one.
+    local kindCap = S.Caption(page, "Settings for")
+    kindCap:SetPoint("TOPLEFT", 0, y)
+    y = y - 14
+    kindButtons = {}
+    local gap = 4
+    local bw = (width - gap * (#KINDS - 1)) / #KINDS
+    for i, k in ipairs(KINDS) do
+        local b = S.Button(page, k.tab, bw, 24)
+        b:SetPoint("TOPLEFT", (i - 1) * (bw + gap), y)
+        b:SetScript("OnClick", function()
+            S.CloseColorPicker()  -- it would go on writing to the kind it was opened for
+            editing = k.id
+            ns.Refresh()
+        end)
+        b.kindID = k.id
+        kindButtons[#kindButtons + 1] = b
+    end
+    y = y - 24 - 10
+
+    kindToggle = S.Toggle(page, "Mark quest objects", function(on)
+        ns.db[Key(editing, "On")] = on
         Update()
         ns.Refresh()
     end)
-    colorToggle:SetPoint("TOPLEFT", 0, y)
-    S.Tooltip(colorToggle, "Quest objects yellow, ore orange, herbs green, chests and\n"
-        .. "other loot purple, the rest sonar blue. Off, all are blue.")
-    y = y - 18 - 14
+    kindToggle:SetPoint("TOPLEFT", 0, y)
+    S.Tooltip(kindToggle, "Off, objects of this kind get no effect. The kind comes from\n"
+        .. "the cursor the game shows over the object; objects it can't\n"
+        .. "place are under Other.")
+    y = y - 18 - 10
 
     local effectCap = S.Caption(page, "Effect")
     effectCap:SetPoint("TOPLEFT", 0, y)
     effectStepper = S.Stepper(page, width, function(delta)
-        ns.StepEffect("objectEffect", delta)
+        ns.StepEffect(Key(editing, "Effect"), delta)
         Update()
-    end, "What marks the object. NPCs have their own on the Effects tab.\n"
-        .. "Speed and brightness are on the Effects\n"
-        .. "tab, and so is the number of rings for the sonar ripple.")
+    end, "What marks objects of this kind. NPCs have their own on the\n"
+        .. "Effects tab. Speed and brightness are on the Effects tab,\n"
+        .. "and so is the number of rings for the sonar ripple.")
     effectStepper:SetPoint("TOPLEFT", 0, y - 14)
     y = y - 40 - 8
 
+    colorSwatch = S.ColorSwatch(page, "Colour",
+        function() return ns.db[Key(editing, "Color")] end,
+        function(hex)
+            ns.db[Key(editing, "Color")] = hex
+            Update()
+            ns.Refresh()
+        end)
+    colorSwatch:SetPoint("TOPLEFT", 0, y)
+    S.Tooltip(colorSwatch, "Click to pick the colour of this kind's effect.")
+    local reset = S.Button(page, "Reset this kind", 120, 22)
+    reset:SetPoint("TOPRIGHT", page, "TOPLEFT", width, y + 2)
+    reset:SetScript("OnClick", function()
+        S.CloseColorPicker()  -- or its Cancel would put the old colour back
+        local k = Editing()
+        ns.db[Key(k.id, "On")] = true
+        ns.db[Key(k.id, "Effect")] = "ripple"
+        ns.db[Key(k.id, "Color")] = k.color
+        Update()
+        ns.Refresh()
+    end)
+    S.Tooltip(reset, "Marked, with the sonar ripple in its default colour.")
+    y = y - 22 - 12
+
     local half = (width - 8) / 2
-    local cap = S.Caption(page, "Size")
+    local cap = S.Caption(page, "Size (all kinds)")
     cap:SetPoint("TOPLEFT", 0, y)
     sizeStepper = S.Stepper(page, half, function(delta)
         ns.StepSetting("objectScale", SCALES, delta)
@@ -359,7 +454,7 @@ local function Build(page, width)
     end)
     sizeStepper:SetPoint("TOPLEFT", 0, y - 14)
 
-    local heightCap = S.Caption(page, "Height")
+    local heightCap = S.Caption(page, "Height (all kinds)")
     heightCap:SetPoint("TOPLEFT", half + 8, y)
     heightStepper = S.Stepper(page, half, function(delta)
         ns.StepSetting("objectOffset", OFFSETS, delta)
@@ -379,22 +474,38 @@ local function Build(page, width)
     preview = CreateFrame("Frame", nil, box)
     preview:SetSize(BASE_SIZE, BASE_SIZE)
     preview:SetPoint("CENTER", 0, -PREVIEW_DROP)
-    local icon = preview:CreateTexture(nil, "ARTWORK")
-    icon:SetAllPoints()
-    icon:SetTexture("Interface\\Icons\\INV_Ore_Copper_01")
+    previewIcon = preview:CreateTexture(nil, "ARTWORK")
+    previewIcon:SetAllPoints()
     y = y - PREVIEW_H
 
     return -y
 end
 
 local function Refresh()
+    local k = Editing()
     onToggle:SetChecked(ns.db.markObjects)
-    colorToggle:SetChecked(ns.db.objectColors)
+    for _, b in ipairs(kindButtons) do
+        b.kind = b.kindID == editing and "primary" or "secondary"
+        b:Paint()
+    end
+    local on = ns.db[Key(k.id, "On")]
+    kindToggle:SetChecked(on)
+    kindToggle:SetText("Mark " .. k.label)
+    local style = ns.EffectStyle(ns.db[Key(k.id, "Effect")])
+    effectStepper.label:SetText(style and style.label or "None")
+    effectStepper.label:SetTextColor(unpack(on and C.text or C.muted))
+    effectStepper.less:SetEnabled(on)
+    effectStepper.more:SetEnabled(on)
+    colorSwatch:SetEnabled(on)
+    colorSwatch:Refresh()
     sizeStepper.label:SetText(("%d%%"):format(ns.db.objectScale * 100))
     heightStepper.label:SetText(("%+d px"):format(ns.db.objectOffset))
-    local style = ns.EffectStyle(ns.db.objectEffect)
-    effectStepper.label:SetText(style and style.label or "None")
-    PlayOn(preview, ns.db.objectColors and COLORS.ore or ns.PING_COLOR)
+    previewIcon:SetTexture(k.icon)
+    if on then
+        PlayOn(preview, k.id)
+    elseif preview.effect then
+        preview.effect:Stop()
+    end
 end
 
 ns.RegisterTab({ title = "Objects", build = Build, refresh = Refresh })

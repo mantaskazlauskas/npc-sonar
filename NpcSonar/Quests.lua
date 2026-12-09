@@ -60,11 +60,18 @@ local function IsPicked(id)
 end
 ns.IsPickedQuest = IsPicked
 
+-- The automatic quests the scan looks for: none while paused, so a scan another
+-- module starts meanwhile (ns.Watch keeps the pause) leaves them out. `auto`
+-- itself stays filled for the window's quest list.
+local function ScannedAuto()
+    return paused and {} or auto
+end
+
 -- Every quest scanned for: the picked ones, then the automatic ones.
 local function Tracked()
     local list = {}
     for _, id in ipairs(Quests()) do list[#list + 1] = id end
-    for _, id in ipairs(auto) do list[#list + 1] = id end
+    for _, id in ipairs(ScannedAuto()) do list[#list + 1] = id end
     return list
 end
 
@@ -87,7 +94,7 @@ function ns.IsQuestWant(want)
 end
 
 function ns.HasQuests()
-    return supported and (#Quests() > 0 or #auto > 0)
+    return supported and (#Quests() > 0 or #ScannedAuto() > 0)
 end
 
 function ns.IsTrackingQuest(id)
@@ -117,7 +124,7 @@ function ns.QuestTitlesText()
     for _, id in ipairs(Quests()) do
         parts[#parts + 1] = "Quest: " .. Title(id)
     end
-    if #auto > 0 then
+    if #ScannedAuto() > 0 then
         parts[#parts + 1] = CountText(#auto) .. " " .. AutoScope()
     end
     return table.concat(parts, ", ")
@@ -135,7 +142,7 @@ end
 -- quest ID; its text is compared too, in case a client leaves `id` out.
 local function TrackedFromTitleLine(line)
     local id = ns.Clean(line.id)
-    if id and ns.IsTrackingQuest(id) then return id end
+    if id and tContains(Tracked(), id) then return id end
     local text = ns.Clean(line.leftText)
     if type(text) ~= "string" then return nil end
     for _, q in ipairs(Tracked()) do
@@ -395,12 +402,13 @@ local function UpdateAuto()
 end
 
 -- Called when a scan starts: forget what the last scan found, drop picked
--- quests that left the log while nothing was watching, and end a pause.
-function ns.ResetQuests()
+-- quests that left the log while nothing was watching, and end a pause unless
+-- `keepPause` (a scan another module started, ns.Watch).
+function ns.ResetQuests(keepPause)
     wipe(cache)
     wipe(learned)
     wipe(learnedList)
-    paused = false
+    if not keepPause then paused = false end
     if not supported then return end
     local list = Quests()
     for i = #list, 1, -1 do
@@ -430,7 +438,7 @@ local function Sync()
     if not (ns.db and supported) then return end
     local changed = UpdateAuto()
     if ns.scanning then
-        if #ns.WantedNames() == 0 and not ns.HasQuests() then
+        if ns.NothingLeft() then
             ns.Stop()
         elseif changed then
             wipe(cache)
@@ -459,7 +467,7 @@ end
 
 local function AfterChange()
     if ns.scanning then
-        if #ns.WantedNames() == 0 and not ns.HasQuests() then
+        if ns.NothingLeft() then
             ns.Stop()
         else
             wipe(cache)

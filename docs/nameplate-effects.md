@@ -2,24 +2,30 @@
 
 Every matching NPC's nameplate gets an overlay (Core.lua, `ShowOverlay`): the
 raid-marker icon above the plate and, from Effects.lua, the sonar ripple or
-another effect the player chose. The
-overlay is a child of the plate, so it moves, scales and hides with it.
+another effect the player chose. Each has its own switch, so a player picks
+marker, effect or both (or neither: the alert and badge still work). The
+overlay is a child of the plate, so it moves, scales and hides with it. With the
+marker off it stays shown with its icon hidden, since the effect is its child.
 
-## Settings (Effects tab)
+## Settings (Marker and Effects tabs)
 
 | Key | Values | Default | Owner |
 | --- | --- | --- | --- |
+| `npcMarker` | true/false | true | Core.lua (Marker tab, Marker.lua) |
+| `npcEffectOn` | true/false | true | Effects.lua |
 | `npcEffect` | an effect id | `"ripple"` | Effects.lua |
 | `npcEffectOffset` | −200–100 px, up is positive; not for the ripple | 0 | Effects.lua |
-| `rippleMode` | `"bar"`, `"marker"`, `"off"` | `"bar"` | Effects.lua |
+| `rippleMode` | `"bar"`, `"marker"` | `"bar"` | Effects.lua |
 | `pingSize` | 0.5–2.5 | 1 | Effects.lua (name kept from when Core owned it) |
 | `rippleSpeed` | 0.5–2 | 1 | Effects.lua |
 | `rippleRings` | 1–4 | 2 | Effects.lua |
 | `rippleThickness` | 1–4 px | 2 | Effects.lua |
 | `rippleAlpha` | 0.3–1 | 0.9 | Effects.lua |
 | `rippleMarkerColor` | true/false | true | Effects.lua |
-| `markerScale` | 0.5–2 | 1 | Core.lua |
-| `markerOffset` | −20–60 px | 0 | Core.lua |
+| `npcColor` | `"RRGGBB"` | `"40B3F2"` (sonar blue) | Effects.lua |
+| `icon` | 1–8 (default marker) | 8 (skull) | Core.lua (Marker tab) |
+| `markerScale` | 0.5–2 | 1 | Core.lua (Marker tab) |
+| `markerOffset` | −20–60 px | 0 | Core.lua (Marker tab) |
 
 `pingSize`, `rippleSpeed`, `rippleAlpha` and `rippleMarkerColor` apply to every
 effect, despite their names; they are older than the choice. `rippleMode`,
@@ -27,7 +33,9 @@ effect, despite their names; they are older than the choice. `rippleMode`,
 
 The tab shows a live preview running the same code as the plates.
 Plates pick up a change on the next scan tick (0.3 s). **Reset effect to
-defaults** resets the Effects.lua keys only.
+defaults** resets the Effects.lua keys only, and not the effect switch. With the effect off, the controls
+that only concern NPCs grey out; speed, brightness and rings stay, as world
+objects use them.
 
 ## Other effects
 
@@ -143,12 +151,24 @@ works, but:
 - The ripple stays the default, so an update doesn't change what players see.
 - NPCs and world objects each have their own effect, height and size. Speed and
   brightness are shared.
-- There is no separate "none": the ripple with `rippleMode` off is that. The mode
-  doesn't apply to other effects, or picking one with the ripple off would show
-  nothing.
+- Marker and effect are two switches, not one three-way choice (December 2026,
+  after a player asked to turn the ripple off). Each lives on its own tab with
+  the settings it switches, and each belongs to the file that draws it, so the
+  marker switch still works without Effects.lua. Both off is allowed: some
+  players only want the sound and the badge.
+- Before 1.9.0 "no effect" was the ripple with **Ripple around: Off**. Effects.lua
+  migrates a saved `rippleMode = "off"` to `npcEffectOn = false` (when the effect
+  is the ripple, or an id that is gone and so fell back to it; Off never applied
+  to the others) and the mode back to `"bar"`,
+  through `ns.RegisterMigration`.
+- An NPC tagged by others gets no effect, so with the marker off it shows
+  nothing. Accepted: it gives no credit, and a faded marker is still a marker.
 
-- Untagged names always ripple in sonar blue (`ns.PING_COLOR`); only names
-  with their own `{tag}` use that marker's colour, so several matches stay
-  apart. `rippleMarkerColor` off makes every ripple blue.
+- Untagged names get the effect in the picked colour (`npcColor`, sonar blue
+  by default); names with their own `{tag}` use that marker's colour, so
+  several matches stay apart. `rippleMarkerColor` off puts every effect in the
+  picked colour. `ns.ColorFor` returns the marker's colour or nil; Effects.lua
+  decides. Any colour is allowed (a colour picker, not a list): players asked
+  to pick what they want.
 - Tapped matches (tagged by someone outside your group) get a faded, grey
   marker and no ripple.

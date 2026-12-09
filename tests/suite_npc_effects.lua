@@ -18,9 +18,9 @@ check("the scope replaces it", scope and scope.style and scope.style.id == "scop
 check("in the marker's colour", scopeColor == color and color ~= ns.PING_COLOR)
 check("and draws", Try(scope.Update, scope, 1) and scope.scope.alpha > 0)
 check("other modules see the plate is taken", ns.IsPlateRippling(plate))
-ns.db.rippleMode = "off"
+ns.db.rippleMode = "marker"
 Tick()
-check("the ripple's Off doesn't stop it", scope.playing)
+check("the ripple's placement doesn't affect it", scope.playing)
 ns.db.rippleMode = "bar"
 ns.db.rippleMarkerColor = false
 Tick()
@@ -66,3 +66,23 @@ check("an effect that no longer exists falls back to the ripple",
     select(2, RingOn(plate)) == ripple and select(3, RingOn(plate)) == 1)
 ns.Stop(true)
 check("stopping the scan ends it", not RingOn(plate))
+
+-- Marker, effect or both (Marker and Effects tabs)
+ns.db.npcEffect = "ripple"
+ns.Start("Hogger")
+Tick()
+check("marker and effect by default", MarkerOn(plate) and RingOn(plate) ~= nil)
+ns.db.npcMarker = false
+Tick()
+check("effect only: no marker", not MarkerOn(plate) and RingOn(plate) ~= nil and ns.IsPlateRippling(plate))
+ns.db.npcMarker, ns.db.npcEffectOn = true, false
+Tick()
+check("marker only: no effect", MarkerOn(plate) and not RingOn(plate) and not ns.IsPlateRippling(plate))
+ns.db.npcMarker = false
+Tick()
+check("neither: the scan still finds it", ns.found and not MarkerOn(plate) and not RingOn(plate))
+check("the tabs show both switched off", Try(ns.Refresh))
+ns.db.npcMarker, ns.db.npcEffectOn = true, true
+Tick()
+check("and both come back", MarkerOn(plate) and RingOn(plate) ~= nil)
+ns.Stop(true)

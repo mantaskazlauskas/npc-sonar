@@ -15,7 +15,7 @@ SlashCmdList.NPCSONAR("objects on")
 check("soft interact switched on", cvars.SoftTargetInteract == "3" and cvars.SoftTargetIconGameObject == "1")
 check("a larger range of the player's is kept", cvars.SoftTargetInteractRange == "45")
 local color, ripple = RingOn(ore.plate)
-check("ore ripples orange", color and color[1] == 1 and color[2] == 0.55)
+check("ore ripples orange", color == ns.HexColor("FF8C33"))
 ripple:Update(0.1)
 check("rings draw", ripple.circles[1].alpha > 0)
 ns.db.rippleMode = "off"
@@ -31,8 +31,8 @@ units.nameplate2, units.nameplate3, units.nameplate4, units.nameplate5 = npc, wi
 Fire("NAME_PLATE_UNIT_ADDED", "nameplate2")
 check("NPCs are left alone", not RingOn(npc.plate))
 check("widget-only objects are left alone", not RingOn(widget.plate))
-check("an unknown cursor ripples blue", RingOn(odd.plate) == ns.PING_COLOR)
-check("a quest object is yellow", RingOn(crate.plate)[2] == 0.85)
+check("an unknown cursor is Other, in sonar blue", RingOn(odd.plate) == ns.PING_COLOR)
+check("a quest object is yellow", RingOn(crate.plate) == ns.HexColor("FFD933"))
 
 units.nameplate4 = nil
 Fire("NAME_PLATE_UNIT_REMOVED", "nameplate4")
@@ -46,10 +46,10 @@ check("a scanned object is marked by the scan, with one ripple",
 check("the object ripple gives way", not ripple.playing)
 check("an object's plate isn't picked for the badge", next(ns.platePicks) == nil)
 check("the badge doesn't light up for an object", not ns.found)
-ns.db.rippleMode = "off"
+ns.db.npcEffectOn = false
 Tick(); Tick()
-check("with the NPC ripple off, a scanned object keeps the object ripple", ripple.playing)
-ns.db.rippleMode = "bar"
+check("with the NPC effect off, a scanned object keeps the object ripple", ripple.playing)
+ns.db.npcEffectOn = true
 Tick(); Tick()
 check("and gives way again", not ripple.playing and select(3, RingOn(ore.plate)) == 1)
 check("the scan's settings join ours", cvars.nameplateShowFriendlyNPCs == "1")
@@ -70,7 +70,7 @@ local vein = { name = "Tin Vein", object = true, file = 4321, plate = NewPlate()
 Soft(vein)
 check("object to use: its plate is switched on", Gate() == "1")
 check("it ripples, and a cursor file ID gives the colour",
-    RingOn(vein.plate) and RingOn(vein.plate)[2] == 0.55)
+    RingOn(vein.plate) == ns.HexColor("FF8C33"))
 Soft({ name = "Innkeeper", plate = NewPlate() })
 check("an NPC to use: plate setting put back", Gate() == "0")
 check("and the rest is kept", cvars.SoftTargetInteract == "3")
@@ -119,7 +119,7 @@ check("and back", holder.pointY.TOPLEFT == top)
 check("ten effects to choose from", #ns.effectStyles == 10)
 local seen, good = {}, true
 for _, s in ipairs(ns.effectStyles) do
-    ns.db.objectEffect = s.id
+    ns.db.objectOreEffect = s.id
     Soft(vein); Tick()
     local _, fx, count = RingOn(vein.plate)
     good = good and fx ~= nil and count == 1 and not seen[fx] and not seen[s.id]
@@ -134,10 +134,10 @@ for _, s in ipairs(ns.effectStyles) do
     end
 end
 check("each plays alone and draws", good)
-ns.db.objectEffect = "gone"
+ns.db.objectOreEffect = "gone"
 Tick()
 check("an effect that no longer exists falls back to the ripple", select(2, RingOn(vein.plate)).circles ~= nil)
-ns.db.objectEffect = "ripple"
+ns.db.objectOreEffect = "ripple"
 
 ns.ToggleWindow()   -- builds the tabs
 check("debug runs", Try(SlashCmdList.NPCSONAR, "debug"))

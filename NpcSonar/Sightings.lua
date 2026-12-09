@@ -1,16 +1,15 @@
 --------------------------------------------------------------------------------
 -- NPC Sonar -- sightings: where each name was last seen, waypoints, sharing
 --
--- Every announced find is logged per wanted name in NpcSonarDB.sightings:
--- the NPC's display name, when, and where. A radar (vignette) find stores
--- the NPC's own map position; a nameplate find is within ~60 yd, so it
--- stores the player's position. Inside instances there is no position, and
--- only the zone name is kept.
+-- Every find is logged per wanted name in NpcSonarDB.sightings: the NPC's
+-- display name, when, and where. Finds are by nameplate, within ~60 yd, so
+-- the player's position is stored. Inside instances there is no position, and
+-- only the zone name is kept. (Until 1.9.0 a minimap radar stored the NPC's
+-- own position and flagged it `precise`; old entries may still carry that.)
 --
--- A radar find also drops a map waypoint on the NPC (when the option is on
--- and the map allows one), since it may be far away. The window's Waypoint
--- button does the same for the latest sighting, Share posts it to group or
--- guild chat, and Log prints them all (/npcsonar log).
+-- The window's Waypoint button puts a map waypoint on the latest sighting,
+-- Share posts it to group or guild chat, and Log prints them all
+-- (/npcsonar log).
 --------------------------------------------------------------------------------
 
 local _, ns = ...
@@ -48,21 +47,11 @@ local function Ago(t)
     return ("%d days ago"):format(d / 86400)
 end
 
-local ourWaypoint      -- the last point we placed, to tell it from the player's own
-local waypointed = {}  -- vignette GUIDs that already got an automatic waypoint
-
-local function IsOurs(point)
-    return ourWaypoint and point and point.uiMapID == ourWaypoint.mapID
-        and math.abs(point.position.x - ourWaypoint.x) < 1e-4
-        and math.abs(point.position.y - ourWaypoint.y) < 1e-4
-end
-
--- `auto` is for radar finds: it never replaces a waypoint the player set
--- themselves, and it doesn't take super-tracking (the in-world arrow) away
--- from a quest. The Waypoint button does both, since the player asked.
-local function SetWaypoint(s, auto)
+-- The player asked for it (the Waypoint button), so it replaces their own
+-- waypoint and takes super-tracking.
+local function SetWaypoint(s)
     local function Fail(msg)
-        if not auto then ns.Print(msg) end
+        ns.Print(msg)
         return false
     end
     if not (s and s.x and C_Map.SetUserWaypoint) then
@@ -71,47 +60,24 @@ local function SetWaypoint(s, auto)
     if C_Map.CanSetUserWaypointOnMap and not C_Map.CanSetUserWaypointOnMap(s.mapID) then
         return Fail("Waypoints can't be placed on this map.")
     end
-    if auto and C_Map.HasUserWaypoint and C_Map.HasUserWaypoint()
-        and not IsOurs(C_Map.GetUserWaypoint()) then
-        return false
-    end
     local point = UiMapPoint and UiMapPoint.CreateFromCoordinates(s.mapID, s.x, s.y)
         or { uiMapID = s.mapID, position = CreateVector2D(s.x, s.y) }
     local ok, wasSet = pcall(C_Map.SetUserWaypoint, point)
     if not (ok and wasSet ~= false) then
         return Fail("Couldn't place a waypoint there.")
     end
-    ourWaypoint = { mapID = s.mapID, x = s.x, y = s.y }
     -- Retail also shows the pin in the world and on the edge of the screen.
-    if not auto and C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then
+    if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then
         pcall(C_SuperTrack.SetSuperTrackedUserWaypoint, true)
     end
     return true
 end
 
--- Called by Core and Radar after a find is announced. `guid` is the
--- vignette's for radar finds, nil for nameplate finds.
-function ns.RecordSighting(name, want, guid)
-    local now = time()
-    local s = { name = name, time = now, zone = GetRealZoneText() }
-    if guid then
-        s.mapID, s.x, s.y = ns.VignettePosition(guid)
-    else
-        -- A radar sighting of the same NPC moments ago has its exact
-        -- position; the player's position (up to ~60 yd off) is worse.
-        local prev = Sightings()[want]
-        if prev and prev.precise and prev.name == name and now - prev.time < 60 then
-            prev.time = now
-            return
-        end
-        s.mapID, s.x, s.y = PlayerPosition()
-    end
-    s.precise = guid ~= nil and s.x ~= nil
+-- Called by Core when a scan finds a name (announced or only marked).
+function ns.RecordSighting(name, want)
+    local s = { name = name, time = time(), zone = GetRealZoneText() }
+    s.mapID, s.x, s.y = PlayerPosition()
     Sightings()[want] = s
-    if guid and ns.db.waypoint and not waypointed[guid] and SetWaypoint(s, true) then
-        waypointed[guid] = true
-        ns.Print(("Waypoint set on %s."):format(name))
-    end
 end
 
 -- The most recent sighting of anything.

@@ -21,14 +21,22 @@ except ImportError:
 HERE = pathlib.Path(__file__).resolve().parent
 ADDON = HERE.parent / "NpcSonar"
 
-# scenario -> (suite, files left out of the .toc)
+# scenario -> (suite, files left out of the .toc[, prelude run before the addon])
 SCENARIOS = {
     "objects": ("suite_objects.lua", set()),
     "npc effects": ("suite_npc_effects.lua", set()),
+    "colours": ("suite_colors.lua", set()),
     "login": ("suite_login.lua", set()),
+    "window": ("suite_window.lua", set()),
+    "rarescanner": ("suite_rarescanner.lua", set()),
+    "rarescanner with quests": ("suite_rarescanner_quests.lua", set(), "prelude_quests.lua"),
+    "upgrade from ripple Off": ("suite_upgrade.lua", set()),
     "without Objects.lua": ("suite_removed.lua", {"Objects.lua"}),
     "without Effects.lua": ("suite_removed.lua", {"Effects.lua"}),
     "without EffectStyles.lua": ("suite_removed.lua", {"EffectStyles.lua"}),
+    "without Marker.lua": ("suite_removed.lua", {"Marker.lua"}),
+    "without Sound.lua": ("suite_removed.lua", {"Sound.lua"}),
+    "without RareScannerLink.lua": ("suite_removed.lua", {"RareScannerLink.lua"}),
 }
 
 
@@ -42,12 +50,14 @@ def addon_files(skip):
 
 def main():
     failed = 0
-    for name, (suite, skip) in SCENARIOS.items():
+    for name, (suite, skip, *prelude) in SCENARIOS.items():
         print("#### " + name)
         lua = LuaRuntime(unpack_returned_tuples=True)
         run = lua.eval("function(src, name, ...) return assert(loadstring(src, '@' .. name))(...) end")
         run((HERE / "harness.lua").read_text(encoding="utf-8"), "harness.lua")
         lua.globals().HAS_OBJECTS = "Objects.lua" not in skip
+        for f in prelude:
+            run((HERE / f).read_text(encoding="utf-8"), f)
         ns = lua.table()
         for f in addon_files(skip):
             run((ADDON / f).read_text(encoding="utf-8"), f, "NpcSonar", ns)
